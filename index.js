@@ -3,6 +3,7 @@ export { play } from "./play.js";
 export { createConfig, expandScoreSettings, normalizeConfig, fadeTimes, measuredWith, checkMeasuredWith, configSchema, configAliases, defaults, defaultConfig } from "./config.js";
 export { typeCss } from "./typography.js";
 export { mount } from "./mount.js";
+export { spelHtml, fieldHtml, fontCss } from "./spel-html.js";
 export { sleep, msToTime } from "./timing.js";
 export { mod, shuffle } from "./math.js";
 export { createDevLog } from "./dev.js";

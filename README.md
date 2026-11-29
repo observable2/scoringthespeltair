@@ -26,8 +26,11 @@ package root, so `import { play, createConfig, sleep } from
 - `typography.js`: `typeCss(config, selector)`, the type CSS and the
   fade-time variables, from the config (no browser needed)
 - `mount.js`: `mount(config, fieldElem, { spels, measuredWith, center })`
-  (browser only): puts the spels in the field, splits them into characters
-  if `charFades`, centres the field
+  (browser only): puts the spels in the field (made from their records, see
+  [The spel record](#the-spel-record)), splits them into characters if
+  `charFades`, centres the field
+- `spel-html.js`: `spelHtml(spel, { id, fonts, visible })`, `fieldHtml(spels,
+  { fonts, visible })`, `fontCss(name, fonts)` (no browser needed)
 - `center.js`: `centerField` (browser only)
 - `text.js`: `normalizeToken` (the default `normalize` of the RiTa estimator)
 - `timetoread.js`: `timeToRead`, `wordTime`, `whitespaceTime`, `spelTime`,
@@ -72,6 +75,29 @@ if (config.running) play(config, fieldElem, spels,
   await FileAttachment("./data/paras.json").json(),
   await FileAttachment("./data/scores.json").json());
 ```
+
+## The spel record
+
+`spels.json` is `[[id, spel], ...]` (the player builds a Map from it). A
+spel is a record of facts, and the player makes its span from them
+(`spelHtml`, which `mount()` calls with the config's `fonts`), so **editing
+a spel's `leftvw` or `topvw` in `spels.json` moves it**: there is no stored
+`html` to keep in step. (Older spels.json files had one; `mount()` ignores
+it with a console warning, and `scripts/migrate-spels-html.mjs` removes it.)
+
+| Field | Meaning |
+|---|---|
+| `id` | the span's id (an older file may leave it to the Map's key) |
+| `string` | the spel's text |
+| `inner` | its HTML, only for a spel with markup in it (`<em>`, `<cite>` ...); otherwise the span holds `string`, escaped |
+| `leftvw`, `topvw` | where the span goes, in vw from the field's origin |
+| `indentvw` | for a spel of several lines: how far its first line starts to the right of the box's left edge (`text-indent`) |
+| `font` | a key of the config's `fonts` table: `{ cursive: { family, sizeVw } }` or a plain family; the span gets its `font-family` (and `font-size`) |
+| `widthvw`, `heightvw`, `index`, `start`, `end`, `implicit`, `para`, `clmn`, `ofld`, `sctn`, `chpt` | measurements and the markup's bookkeeping; the player does not use them for the span |
+
+The span is `<span id class="spel" style="left;top;white-space:pre[;text-indent][;font]">`;
+the page's CSS makes `.spel` absolutely positioned. `fonts` comes from the
+notebook's `fonts` table, exported in `config.json`.
 
 ## Configuration
 

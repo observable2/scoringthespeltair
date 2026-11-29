@@ -60,14 +60,34 @@ test("mount(): puts the spels in the field, splits them into chars, warns on a m
   const dom = new JSDOM(`<div id="field"></div>`);
   globalThis.document = dom.window.document;
   const field = dom.window.document.getElementById("field");
-  const spels = new Map([["ab", { html: `<span id="ab" class="spel">ab</span>` }]]);
+  const spels = new Map([["ab", { id: "ab", string: "ab", leftvw: 1, topvw: 2 }]]);
   const warnings = [];
   const warn = console.warn; console.warn = (m) => warnings.push(m);
   try {
     mount({ charFades: true, fontWeight: 400 }, field, { spels, measuredWith: { fontWeight: 300 }, center: false });
   } finally { console.warn = warn; }
   assert.equal(field.querySelectorAll(".char").length, 2);
+  assert.equal(field.querySelector("#ab").style.left, "1vw");
   assert.match(warnings.join(), /fontWeight: the spels were measured at 300, this page uses 400/);
+});
+
+test("mount(): makes the spans from the fields and the config's fonts; a stored html is ignored, with a warning", { skip: !JSDOM }, async () => {
+  const { mount } = await import("../mount.js");
+  const dom = new JSDOM(`<div id="field"></div>`);
+  globalThis.document = dom.window.document;
+  const field = dom.window.document.getElementById("field");
+  const spels = new Map([
+    ["字-0", { id: "字-0", string: "字", font: "cursive", leftvw: 3, topvw: 6.5, html: `<span id="字-0" class="spel" style="left:3vw;top:7.5vw">字</span>` }]]);
+  const warnings = [];
+  const warn = console.warn; console.warn = (m) => warnings.push(m);
+  try {
+    mount({ charFades: false, fonts: { cursive: { family: "Liu Jian Mao Cao", sizeVw: 5 } } }, field, { spels, center: false });
+  } finally { console.warn = warn; }
+  const el = field.querySelector("#字-0");
+  assert.equal(el.style.top, "6.5vw");
+  assert.equal(el.style.fontSize, "5vw");
+  assert.match(el.style.fontFamily, /Liu Jian Mao Cao/);
+  assert.match(warnings.join(), /still has an `html`, which is ignored/);
 });
 
 test("play(): durationScale (and its old name slower) scales the time", { skip: !JSDOM }, async () => {

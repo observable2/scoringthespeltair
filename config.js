@@ -165,6 +165,13 @@ const configSchema = {
     default: false, scope: "play",
     doc: "true: no console logging from play()",
   },
+  fonts: {
+    default: undefined, scope: "play",
+    doc: "the table of the galley's `font` names: { name: family | "
+      + "{ family, sizeVw } }. The notebook measures the spels in "
+      + "these fonts and exports the table; mount() (spelHtml) "
+      + "gives each spel with a `font` its family and size",
+  },
   // --- page: applied by the pages through typeCss(config)
   fadeMs: {
     default: 1300, scope: "page",

@@ -29,6 +29,28 @@ When it is generic:
    renumbers cell ids when it saves, and lists every shared cell whose
    code differs, and any notebook behind the template.
 
+## 1.5.0 (engine 0.18.0)
+
+- **No `html` in `spels.json`.** The record holds the facts about a spel
+  (`string`, `leftvw`, `topvw`, `indentvw`, `font` ...) and the player
+  makes its span from them (`spelHtml`, `fieldHtml` in the engine;
+  `mount()` does it), so a hand edit of `leftvw`/`topvw` moves the spel
+  and there is no second copy to keep in step. `getSpelArray` no longer
+  writes `html`; it writes `inner` (the spel's HTML, with the elements
+  that enclose it in the galley) for a spel whose content is more than
+  its escaped `string`.
+- **`fonts` in `config.json`.** The export adds the `fonts` table (config
+  cell) to `config.json`, since the player needs it to give a spel its
+  family and size (`fonts` is a config key in the engine's schema).
+- The check view (`preview`) places the spels with `spelHtml`; the
+  notebook loads `spel-html.js` from the engine (`escapeText`,
+  `fontCss`, `spelHtml`). In uchaf the alternates are the base's record
+  with a new id and string, no longer a rewrite of its `html`.
+- Existing `spels.json` files are migrated once, with
+  `node scripts/migrate-spels-html.mjs spels.json [--config config.json]
+  [--write]` (it checks that the span the player will make is the one
+  that was stored, and reports where a hand edit made them differ).
+
 ## 1.4.0 (engine 0.17.0)
 
 - **`spels-raw.json`.** The export also writes a copy of `spels.json` as

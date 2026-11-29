@@ -3,7 +3,7 @@
   <title>Scoring Template</title>
   <script id="1" type="text/markdown" output="frame">
     # Scoring Template
-    ### Version 1.4.0
+    ### Version 1.5.0
     ## Scoring the Spelt Air
     ### *This is the working document, Fall 2026*
     *Scoring the Spelt Air* is a gathering of tools and conventions that will
@@ -25,13 +25,14 @@
     // "@v0.5.0" pins it. To move to a new release, change this
     // tag (scripts/bump.js does it for a whole project; see the
     // engine's README, "Releases").
-    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.17.0";
+    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.18.0";
     const load = async (f) => {
       try { return await import(`${engine}/${f}`); }
       catch (e) { throw new Error(`Could not load the engine file ${f} from ${engine} (offline, or tag missing?): ${e.message}`); }
     };
     const { createConfig, expandScoreSettings, configSchema, measuredWith } = await load("config.js");
     const { typeCss } = await load("typography.js");
+    const { spelHtml, fontCss: engineFontCss, escapeText } = await load("spel-html.js");
 
     // createConfig gives every setting the engine's default and
     // applies only what you override here (it warns in the console
@@ -226,13 +227,15 @@
     //   - left: the box's distance from the galley's left edge, plus
     //     the offset of the spel's clmn (config.clmnRight for a clmn
     //     named "right", otherwise 0)
-    // html is an absolutely positioned span that renders the spel at
-    // exactly leftvw/topvw. It carries white-space:pre (so the spel's
-    // own spaces and line breaks are kept wherever it is played) and,
-    // for a spel of several lines, text-indent (indentvw: how far its
-    // first line starts to the right of the box's left edge, so the
-    // lines fall where they do in the galley). Spels keep their inner
-    // markup.
+    // The record holds the facts (leftvw, topvw, indentvw, string, font);
+    // the player makes the span from them (spelHtml, in the engine):
+    // an absolutely positioned span at exactly leftvw/topvw, with
+    // white-space:pre (so the spel's own spaces and line breaks are kept
+    // wherever it is played) and, for a spel of several lines,
+    // text-indent (indentvw: how far its first line starts to the right
+    // of the box's left edge, so the lines fall where they do in the
+    // galley). Spels keep their inner markup: `inner`, written only
+    // when it is more than the escaped `string`.
     const r3 = (x) => Math.round(x * 1000) / 1000;
     // Slug of a spel's text, for its id: lowercase, accents folded (é
     // -> e), apostrophes and quotes dropped (Cobbett’s -> cobbetts),
@@ -335,12 +338,10 @@
         const topvw = r3(pxToVw(m.top - origin.get(s.ofld)));
         const indentvw = r3(pxToVw(m.indent));
         const inner = inners[i];
-        const attr = id.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
         return {
-          id, index: i, string: s.text, start: s.start, end: s.end, implicit: !!s.implicit,
+          id, index: i, string: s.text, ...(inner !== escapeText(s.text) ? { inner } : {}), start: s.start, end: s.end, implicit: !!s.implicit,
           para: s.para, clmn: s.clmn, ofld: s.ofld, sctn: s.sctn, chpt: s.chpt, font: s.font,
-          leftvw, topvw, widthvw: r3(pxToVw(m.width)), heightvw: r3(pxToVw(m.height)), indentvw,
-          html: `<span id="${attr}" class="spel" style="left:${leftvw}vw;top:${topvw}vw;white-space:pre${indentvw ? `;text-indent:${indentvw}vw` : ""}${s.font ? `;${fontCss(s.font)}` : ""}">${inner}</span>`
+          leftvw, topvw, widthvw: r3(pxToVw(m.width)), heightvw: r3(pxToVw(m.height)), indentvw
         };
       });
     }
@@ -643,11 +644,7 @@
     // The CSS declarations of a font name ("" for none): its family and
     // its size, if it has one. Single quotes, so it can sit inside a
     // style="..." attribute.
-    const fontCss = (name) => {
-      if (!name) return ""
-      const { family, sizeVw } = fontEntry(name)
-      return `font-family:'${family}', serif` + (sizeVw ? `;font-size:${sizeVw}vw` : "")
-    }
+    const fontCss = (name) => engineFontCss(name, fonts)
   </script>
   <script id="4309" type="text/markdown">
     ---
@@ -675,7 +672,7 @@
     <div>${spanned.elem}</div>
   </script>
   <script id="5892" type="module">
-    // Check: one box per ofld, each spel placed (by its html) at
+    // Check: one box per ofld, each spel placed (by spelHtml) at
     // leftvw/topvw with its bounding box outlined; the table lists the
     // recorded data.
     const preview = document.createElement("div");
@@ -684,7 +681,7 @@
       const height = Math.max(...list.map((s) => s.topvw + s.heightvw)) + 2;
       const inner = list.map((s) =>
         `<div style="position:absolute;left:${s.leftvw}vw;top:${s.topvw}vw;width:${s.widthvw}vw;height:${s.heightvw}vw;outline:1px solid rgba(255,0,0,.4)"></div>`
-        + s.html.replace('class="spel"', 'class="spel visible"')).join("");
+        + spelHtml(s, { fonts, visible: true })).join("");
       return `<div><b>ofld ${name}</b><div class="set" style="height:${height}vw;outline:1px dotted gray;margin-bottom:1vw">${inner}</div></div>`;
     }).join("");
     display(preview);
@@ -1490,11 +1487,16 @@
     // from `perScore` (config cell) if it names any scores:
     // expandScoreSettings needs the number of scores, which is known
     // only here.
-    const exportedConfig = Object.keys(perScore).length
-      ? { ...config, scoreSettings: expandScoreSettings(perScore, exportedScores.length) }
-      : config
+    // The galley's font names (the `fonts` table, config cell) go with
+    // it: the player makes each spel's span from its record and this
+    // table (spelHtml).
+    const exportedConfig = {
+      ...config,
+      ...(Object.keys(fonts).length ? { fonts } : {}),
+      ...(Object.keys(perScore).length ? { scoreSettings: expandScoreSettings(perScore, exportedScores.length) } : {})
+    }
     // spels-raw.json: a copy of spels.json as the notebook makes it,
-    // for when spels.json is edited by hand (positions, text, html).
+    // for when spels.json is edited by hand (positions, text).
     // Compare them (`diff spels-raw.json spels.json`) to see the edits;
     // the folder check below does not select a spels.json that differs
     // from the spels-raw.json on disk, so a re-export doesn't lose them.
@@ -1848,8 +1850,9 @@
       font size too (in vw; the rest keep `fontSizeVw`). The region,
       whitespace included, is shown in that font in the galley and
       measured in it, so indents come out as displayed. The exported
-      spels carry the font in their `html` (and its name in `font`). The
-      page that plays the piece must load the family: a Google Fonts
+      spels carry the font's name in `font`, and `config.json` the `fonts`
+      table, from which the player gives each spel its family and size.
+      The page that plays the piece must load the family: a Google Fonts
       `<link>` in its `custom.tmpl`, say.
     - **Errors:** unknown kinds, unmatched closes and unclosed entities throw.
     - **Names:** an unnamed entity is `kind1`, `kind2`, ... in text order
@@ -1908,13 +1911,18 @@
     is measured on the offset display; top on the display with each clmn
     lifted to the top of its ofld, so a clmn starts again at 0 as an ofld
     does (blank lines before its first spel count, as in any column); with oflds themselves it is virtual, from the ofld's top-most box.
-    `html` is an absolutely positioned span placed at `leftvw`, `topvw`. Ink
+    The player makes each spel's absolutely positioned span from these
+    fields, at `leftvw`, `topvw` (`spelHtml` in the engine): so editing a
+    spel's `leftvw` or `topvw` in `spels.json` moves it, and there is no
+    stored `html` to keep in step. Ink
     (glyph overhangs) is deliberately not measured: the data goes to the
     player as boxes, and ink is dealt with only when a piece needs it.
     `indentvw` is how far the first line of a multi-line spel starts to the
-    right of the box's left edge (0 for one line); `html` uses it as
-    `text-indent`, and has `white-space:pre`. Also `id`, `index`, `string`,
-    `start`, `end`, `implicit`, `para`, `clmn`, `ofld`, `sctn`, `chpt`.
+    right of the box's left edge (0 for one line); the span uses it as
+    `text-indent`, and has `white-space:pre`. `string` is the spel's text;
+    `inner` (only for a spel with markup in it) is its HTML, with the
+    elements that enclose it in the galley. Also `id`, `index`,
+    `start`, `end`, `implicit`, `para`, `clmn`, `ofld`, `sctn`, `chpt`, `font`.
 
     **How the box is measured:** the span's client rects (one per line) give
     left, right, top and bottom; the line-height half-leading is allowed for,
