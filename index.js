@@ -10,6 +10,6 @@ export { createDevLog } from "./dev.js";
 export { toggleSpel, hideSpel, splitIntoChars } from "./display.js";
 export { centerField } from "./center.js";
 export { bindKeys } from "./controls.js";
-export { scoreGap, endsField, endsOfld, resolveFade, fadeOptions, cycleGap, durationOf, sumDurations, sumPauses, fadeDelay, readingTimes, pauseItem, toggleItems, scoreFromTimings, resolveScore } from "./score.js";
+export { scoreGap, endsField, endsOfld, scoreEndsField, ofldOfScore, resolveFade, fadeOptions, cycleGap, durationOf, sumDurations, sumPauses, fadeDelay, readingTimes, pauseItem, toggleItems, scoreFromTimings, resolveScore } from "./score.js";
 export { timeToRead, wordTime, whitespaceTime, spelTime, timeToReadDefaults } from "./timetoread.js";
 export { normalizeToken } from "./text.js";

@@ -147,6 +147,27 @@ test("scoreGap: the unit a score ends has its own gap; the score's settings come
   assert.equal(cycleGap({ config, settings: { interCycleMs: 1 } }), 1);
 });
 
+test("scoreGap with cycleScores: interFieldMs after a score whose next score is in another ofld", async () => {
+  const { scoreGap, scoreEndsField, ofldOfScore } = await import("../score.js");
+  const spels = new Map([["a", { ofld: "f1" }], ["b", { ofld: "f1" }], ["c", { ofld: "f2" }], ["d", { ofld: "f2" }]]);
+  // two scores of f1 (the second reads b first), a PAUSE-led score of f2, a generator, then another f2 score
+  const scores = [[{ id: "a", duration: 1 }, { id: "b", duration: 1 }], [{ id: "b", duration: 1 }], [{ id: "PAUSE", duration: 5 }, { id: "c", duration: 1 }], "chorus", [{ id: "d", duration: 1 }]];
+  const config = { cycleScores: true, interScoreMs: 5, interParaMs: 10, interFieldMs: 20, interCycleMs: 40 };
+  const gap = (n, settings, c = config, sp = spels) => scoreGap(n, { config: c, settings, spels: sp, scores });
+  assert.deepEqual([0, 1, 2, 3, 4].map((n) => ofldOfScore(scores[n], spels)), ["f1", "f1", "f2", undefined, "f2"]);
+  assert.equal(gap(0), 5, "next score is in the same ofld: interScoreMs, never interParaMs");
+  assert.equal(gap(1), 20, "the next score is in f2: the field ends");
+  assert.equal(gap(2), 5, "the next score is a generator: not known to end a field");
+  assert.equal(gap(3), 5, "a generator is not known to end one either");
+  assert.equal(gap(4), 5, "the cycle's last score: interScoreMs (interCycleMs follows)");
+  assert.equal(gap(1, { interFieldMs: 7 }), 7, "the score's own settings come first");
+  assert.equal(gap(1, { interScoreMs: 2 }), 2);
+  assert.equal(gap(1, undefined, { cycleScores: true, interScoreMs: 5 }), 5, "legacy config: no field gap");
+  assert.equal(gap(1, undefined, config, new Map([["a", {}], ["b", {}], ["c", {}], ["d", {}]])), 5, "no ofld recorded: no fields");
+  assert.equal(scoreEndsField(1, { scores, spels }), true);
+  assert.equal(scoreEndsField(0, { scores, spels }), false);
+});
+
 test("centerField(): publishes the extent's left, width, top and height in vw", { skip: !JSDOM }, async () => {
   const { centerField } = await import("../center.js");
   const dom = new JSDOM(`<div id="field"><span class="spel" id="a"></span><span class="spel" id="b"></span></div>`);
@@ -214,6 +235,21 @@ test("play(): fadeOut \"score\" fades each score's spels away; nothing is left s
 test("play(): fadeOut \"ofld\" keeps an ofld's spels until the score that ends it, then fades them together", { skip: !JSDOM }, async () => {
   const states = await fadeStates({ fadeOut: "ofld" });
   assert.deepEqual(states.slice(0, 6), ["a", "ab", "abc", "", "d", ""]);
+});
+
+test("play(): with cycleScores, fadeOut \"ofld\" fades an ofld's spels after the score whose next score is in another ofld", { skip: !JSDOM }, async () => {
+  const states = await fadeStates({ fadeOut: "ofld", cycleScores: true });
+  assert.deepEqual(states.slice(0, 6), ["a", "ab", "abc", "", "d", ""]);
+});
+
+test("play(): with cycleScores, interFieldMs is the gap after the score that ends an ofld, and only there", { skip: !JSDOM }, async () => {
+  // the gap comes before the fade: the time from "abc" to the fade is c's duration plus the gap
+  const [field, none] = [await fadeStates({ fadeOut: "ofld", cycleScores: true, interFieldMs: 2000 }), await fadeStates({ fadeOut: "ofld", cycleScores: true, interFieldMs: 0 })];
+  const wait = (s) => s.times[s.indexOf("")] - s.times[s.indexOf("abc")];
+  assert.ok(wait(field) - wait(none) > 120, `the field gap (0.1 x 2000 ms) is waited: ${wait(field)} against ${wait(none)}`);
+  // not between scores inside an ofld
+  const between = (s) => s.times[s.indexOf("abc")] - s.times[s.indexOf("ab")];
+  assert.ok(Math.abs(between(field) - between(none)) < 60, "no field gap between a, b and c");
 });
 
 test("play(): fadeStyle \"sequence\" fades an ofld's spels in the order shown", { skip: !JSDOM }, async () => {

@@ -1,7 +1,7 @@
 import { sleep, msToTime } from "./timing.js";
 import { createDevLog } from "./dev.js";
 import { toggleSpel, hideSpel } from "./display.js";
-import { durationOf, sumDurations, fadeDelay, readingTimes, resolveScore, resolveFade, fadeOptions, endsOfld, scoreGap, cycleGap } from "./score.js";
+import { durationOf, sumDurations, fadeDelay, readingTimes, resolveScore, resolveFade, fadeOptions, endsOfld, scoreEndsField, scoreGap, cycleGap } from "./score.js";
 import { shuffle } from "./math.js";
 import { defaults, fadeTimes } from "./config.js";
 // options.generators: { name: (context, ...args) => score }, for scores
@@ -99,7 +99,7 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
     const settings = config.scoreSettings?.[sNum] ?? {};
     const scale = settings.durationScale ?? settings.slower ?? durationScale;
     // the gap after this score (the unit it ends may have its own)
-    const interScoreMs = scoreGap(sNum, { config, settings, paras, spels });
+    const interScoreMs = scoreGap(sNum, { config, settings, paras, spels, scores });
     lastSettings = settings;
     // a score's own fadeMs / fadeInMs / fadeOutMs: CSS transition times
     // of its spels, in and out (pages use --fade-in / --fade-out, see
@@ -216,10 +216,12 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
     } else if (unitFade) {
       // the unit is over after each score ("score"), after the one that
       // ends its ofld ("ofld"; an ofld-less score ends it too), or
-      // after the cycle's last score ("cycle"); with cycleScores no
-      // ofld ends before that
+      // after the cycle's last score ("cycle"); with cycleScores an
+      // ofld ends at the score after which the next score is in another
+      // ofld (scoreEndsField)
       const lastOfCycle = sNum === scores.length - 1;
-      const unitOver = fade.out === "score" || lastOfCycle || (fade.out === "ofld" && !config.cycleScores && endsOfld(sNum, { paras, spels }));
+      const unitOver = fade.out === "score" || lastOfCycle
+        || (fade.out === "ofld" && (config.cycleScores ? scoreEndsField(sNum, { scores, spels }) : endsOfld(sNum, { paras, spels })));
       if (unitOver && config.running) {
         // the whole unit shows for at least holdMs (from its last spel)
         if (fopt.holdMs > 0) await nap(fopt.holdMs * scale - (Date.now() - fadeUnit.lastAt));

@@ -29,6 +29,40 @@ When it is generic:
    renumbers cell ids when it saves, and lists every shared cell whose
    code differs, and any notebook behind the template.
 
+## 1.6.0 (engine 0.18.0)
+
+- **Export merges with the data folder, ofld by ofld.** *Save to the data
+  folder* used to propose the notebook's files in place of the folder's
+  (protecting only a hand-edited `spels.json`). A piece is made one ofld
+  at a time and edited by hand, so now:
+  - an ofld not in the folder yet is added (its spels, para and linear
+    score, after the others); an ofld that is in the folder is left as it
+    is, with its hand edits (those in `spels.json` are found by comparing
+    with `spels-raw.json`), unless you tick it to be replaced; an ofld
+    only in the folder is kept (tick to drop it);
+  - the same for `paras.json`, `scores.json`, `scores-timeToRead.json`,
+    `spels-raw.json` and `onsets.json`; `config.json` is merged by key
+    (default: add the keys the folder lacks); `measured.json` is the
+    notebook's;
+  - a score belongs to the ofld of its spels (a generator goes with the
+    score before it); a table shows the scores the merge leaves, by
+    number, since `scoreSettings` and `perScore` count them;
+  - before it writes, each file it replaces is copied into
+    `_export-backup/<date and time>/` in the folder (add that to
+    `.gitignore`); if the copy fails the file is not written;
+  - the downloads stay the notebook's own, complete files.
+- **A score does not span oflds.** The `paras` cell cuts a para that runs
+  across an ofld boundary (its pieces are `name`, `name~2` ...), so
+  `paraList` (and `paras.json`, and the linear scores) never cross one.
+  `paraNames` names the pieces (the onset editor and the table of
+  performed scores use it).
+- New cells: a markdown cell, "Export, ofld by ofld", and the merge cell
+  (`canonical` ... `mergeConfig`: pure functions, no browser; the
+  engine's tests run it as it is, `test/export-merge.test.js`). The
+  Export cell is rewritten around them. `uchaf` keeps its own Export cell
+  (its scores are generated, and it has no performance cells), so it is
+  not at 1.6.0.
+
 ## 1.5.0 (engine 0.18.0)
 
 - **No `html` in `spels.json`.** The record holds the facts about a spel

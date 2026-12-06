@@ -128,6 +128,8 @@ const configSchema = {
     default: 3000, scope: "play",
     doc: "gap after a score that ends a field (ofld), in place "
       + "of interScoreMs; needs spels recorded with their ofld. "
+      + "With cycleScores: after a score whose next score is in "
+      + "another ofld. "
       + "A config without it (legacy) uses interScoreMs. "
       + "Overridable per score",
   },

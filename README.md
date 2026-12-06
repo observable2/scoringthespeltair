@@ -178,6 +178,15 @@ in order, and uses the ofld only to decide where a field ends
 (`interFieldMs`, `fadeOut: "ofld"`). `sctn` and `chpt` are **measurement
 only**: every spel records its section and chapter, nothing uses them.
 
+**Making a piece ofld by ofld.** The scoring notebook's export merges with
+the data folder by ofld (template 1.6.0, see `TEMPLATE-CHANGELOG.md`): an
+ofld not in the folder is added, one that is there is left as it is (hand
+edits included) unless it is ticked to be replaced, and every file it
+replaces is first copied to `_export-backup/`. A score belongs to the ofld
+of its spels and should not span oflds (the notebook cuts a para at an
+ofld boundary); the scores of the merged `scores.json` are numbered in
+the order of their ofld, which is what `scoreSettings` counts.
+
 ## Per-score settings
 
 A piece that is one poem played through several scores (a read-in, a
@@ -238,9 +247,10 @@ may override either in `scoreSettings`):
   the last item and its gap the score's spels fade.
 - `"ofld"`: as `"score"`, but the spels stay while the field (ofld) goes
   on: after the score that ends the ofld, and its gap, the whole ofld
-  fades. The cycle's last score ends it too (with `cycleScores` nothing
-  else does). Spels without a recorded `ofld` count as ending one at
-  every score.
+  fades. The cycle's last score ends it too. With `cycleScores` off,
+  spels without a recorded `ofld` count as ending one at every score; with
+  it on, a score ends its ofld when the next score is in another ofld (a
+  generated score, or spels without an `ofld`, never ends one).
 - `"cycle"`: nothing fades until the cycle's last score and its gap are
   over, then everything fades: a piece that builds up.
 
@@ -359,7 +369,13 @@ a gap of its own, which then replaces it (`cycleScores` off, where score
   `cycleScores` off, every other score; spels without a recorded `ofld`
   never end a field).
 
-With `cycleScores` on only `interScoreMs` applies after a score.
+With `cycleScores` on a score is not a paragraph, so `interParaMs` never
+applies; but a score still ends a field when the **next score** is in
+another `ofld` (the ofld of a score is that of the first spel it names),
+and `interFieldMs` is its gap then. A generated score names no spel, so
+neither it nor the score before it is known to end a field; spels without
+a recorded `ofld` never end one. After every other score, and after the
+cycle's last (which `interCycleMs` follows), the gap is `interScoreMs`.
 `interCycleMs` is waited once before the first score (the config's) and
 again after the cycle's last score and its gap (that score's own
 `interCycleMs` first). If `creditsPauseMs` is above 0, `#byline` is shown

@@ -3,7 +3,7 @@
   <title>Scoring Template</title>
   <script id="1" type="text/markdown" output="frame">
     # Scoring Template
-    ### Version 1.5.0
+    ### Version 1.6.0
     ## Scoring the Spelt Air
     ### *This is the working document, Fall 2026*
     *Scoring the Spelt Air* is a gathering of tools and conventions that will
@@ -133,9 +133,24 @@
     // paragraph name -> array of spel ids; names come from the markup
     // (para:name) or are para1, para2, ...
     const paras = layout.para
+    // A score does not span oflds, so neither does a para here: a para
+    // that runs across an ofld boundary is cut there (its pieces are
+    // called name, name~2 ...). The paras of paras.json and the scores
+    // are these pieces, in text order.
+    const paraPieces = layout.order.para.flatMap((name) => {
+      const pieces = []
+      for (const id of paras[name]) {
+        const ofld = spels.get(id)?.ofld ?? "galley"
+        const last = pieces[pieces.length - 1]
+        if (last && last.ofld === ofld) last.ids.push(id)
+        else pieces.push({ ofld, ids: [id] })
+      }
+      return pieces.map((piece, i) => ({ name: i ? `${name}~${i + 1}` : name, ids: piece.ids }))
+    })
+    const paraNames = paraPieces.map((piece) => piece.name)
     // the paragraphs as an array of arrays of spel ids, in text order:
     // the shape the player's paras.json has
-    const paraList = layout.order.para.map((name) => paras[name])
+    const paraList = paraPieces.map((piece) => piece.ids)
     display(paras)
   </script>
   <script id="2861" type="module">
@@ -1282,7 +1297,7 @@
     // making a new one.) When it is replaced, stop and release its
     // audio. The file is read from the input now, as the listening cell
     // does when the button is pressed.
-    const editor = aligned ? onsetEditor(aligned, firstFile(recordingInput.files), layout.order.para) : null
+    const editor = aligned ? onsetEditor(aligned, firstFile(recordingInput.files), paraNames) : null
     if (editor) invalidation.then(() => {
       const audio = editor.querySelector("audio")
       audio.pause()
@@ -1318,7 +1333,7 @@
     // performance changed
     performedScores && display(Inputs.table(
       performedScores.flatMap((score, p) => score.map(({ id, duration }, k) => ({
-        para: layout.order.para[p], spel: spels.get(id).string.replace(/\s+/g, " "),
+        para: paraNames[p], spel: spels.get(id).string.replace(/\s+/g, " "),
         linearMs: scores[p][k].duration, performedMs: duration
       }))), { rows: 12 }))
   </script>
@@ -1474,6 +1489,244 @@
       changed: JSON.stringify(config[key]) !== JSON.stringify(d.default) ? "●" : "", doc: d.doc
     })), { rows: 30, layout: "auto" })
   </script>
+  <script id="7013" type="text/markdown">
+    ---
+    ### Export, ofld by ofld
+    A piece is made one **ofld** (screen) at a time, and by hand as well as
+    here: positions are nudged in `spels.json`, scores are rewritten in
+    `scores.json`. So **Save to the data folder** does not write the
+    notebook's files over the folder's. It reads the folder and merges:
+
+    - an ofld that is **not in the folder yet** is exported (its spels,
+      its para and its linear score are added after the others);
+    - an ofld that **is** in the folder is left exactly as it is, with its
+      hand edits, unless you tick it to be replaced. The table says whether
+      its spels were edited by hand (they differ from `spels-raw.json`, the
+      notebook's own record of what it exported) and whether the galley
+      has changed since;
+    - an ofld that is in the folder but no longer in the galley is kept
+      (tick it to drop it);
+    - the config is merged key by key (by default it only adds the keys
+      the folder lacks, and lists the ones that differ);
+    - a file the merge changes is copied into `_export-backup/<date and
+      time>/` in the folder before it is written.
+
+    A **score belongs to one ofld**: the one of its spels. The notebook makes
+    one linear score per para and cuts a para that runs across an ofld
+    boundary. The table of scores shows the numbers the merge leaves: they
+    are what `scoreSettings` and `perScore` count, so append new ofld
+    after the old ones. Ids end in the spel's position in the text, so text
+    added *before* an exported ofld shifts its ids: the table says so.
+  </script>
+  <script id="7014" type="module">
+    // THE MERGE with what is already in the data folder: pure functions,
+    // no browser (the engine's tests run this cell as it is). The
+    // unit of an export is the ofld. An ofld that is not in the folder
+    // yet is exported as it is; an ofld that is there is left as it is
+    // (spels, paras, scores, hand edits and all) unless you ask for it
+    // to be replaced. So a poem can be made ofld by ofld, and a later
+    // export does not undo the work done by hand on an earlier one.
+    // A score belongs to the ofld of its spels (a score should not span
+    // oflds); a score that names no spel (a generator) goes with the
+    // score before it.
+    //
+    // The notebook's side, `nb`: { spels: [[id, spel], ...], paras:
+    // [[id, ...], ...], scores, linear: [[{ id, duration }, ...], ...],
+    // onsets: { id: seconds } or null, withRaw: whether to keep
+    // spels-raw.json }. The folder's side,
+    // `disk`: the parsed files by name ("spels.json" ...), null when
+    // a file is not there.
+    const canonical = (value) => JSON.stringify(value, (key, v) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v)
+    const sameData = (a, b) => canonical(a) === canonical(b)
+    // the same, but numbers within `eps` are equal: the notebook measures
+    // the spels again at each run, to the browser's last decimal
+    const closeData = (a, b, eps = 0.05) => {
+      if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= eps
+      if (a && b && typeof a === "object" && typeof b === "object") {
+        const [ka, kb] = [Object.keys(a), Object.keys(b)]
+        return ka.length === kb.length && ka.every((k) => k in b && closeData(a[k], b[k], eps))
+      }
+      return a === b
+    }
+    // the ofld of a spel record (a galley without ofld markup is one
+    // ofld, "galley")
+    const ofldOf = (spel) => spel?.ofld ?? "galley"
+    const isSpelItem = (item) => item && typeof item === "object" && typeof item.id === "string"
+      && item.id !== "PAUSE" && item.id !== "AUTOFADE"
+
+    // The ofld of each score (or para) of a list: the ofld of the first
+    // spel it names, as `ofldOfId` knows it. An item that names none
+    // (a generator, an empty score) takes the ofld of the item before it.
+    const ownersOf = (list, ofldOfId) => {
+      let before = null
+      return list.map((item) => {
+        const ids = Array.isArray(item) ? item.map((x) => (typeof x === "string" ? x : x?.id)) : []
+        const found = ids.map((id) => (id == null ? null : ofldOfId(id))).find((o) => o != null) ?? null
+        if (found != null) before = found
+        return found ?? before
+      })
+    }
+    // the oflds a score names, in order (more than one: it spans oflds)
+    const ofldsOfScore = (score, ofldOfId) => Array.isArray(score)
+      ? [...new Set(score.filter(isSpelItem).map((item) => ofldOfId(item.id)).filter((o) => o != null))] : []
+    const inOrder = (names) => [...new Set(names)]
+
+    // What there is, ofld by ofld, and what the export would do to it.
+    // Returns { oflds: [row, ...], spanning: [...] }. A row: { ofld,
+    // state, onDisk, inNotebook, edited, changed, notes }. `state`:
+    //   "new"      nothing of the ofld is in the folder
+    //   "same"     its spels are as the notebook makes them
+    //   "edited"   its spels in the folder differ from spels-raw.json
+    //              (edited by hand)
+    //   "changed"  the galley's spels differ from those exported (the
+    //              measurements by more than 0.05 vw)
+    //   "edited, changed"
+    //   "orphan"   in the folder, not in the galley
+    // `edited` and `changed` count spels; `edited` is null when the
+    // folder has no spels-raw.json (hand edits cannot be told).
+    const planExport = (nb, disk) => {
+      const nbSpels = new Map(nb.spels)
+      const diskEntries = disk["spels.json"] ?? []
+      const diskSpels = new Map(diskEntries)
+      const raw = disk["spels-raw.json"] ? new Map(disk["spels-raw.json"]) : null
+      const ofldOfId = (id) => diskSpels.has(id) ? ofldOf(diskSpels.get(id)) : nbSpels.has(id) ? ofldOf(nbSpels.get(id)) : null
+      const galleyOflds = inOrder(nb.spels.map(([, s]) => ofldOf(s)))
+      const diskOflds = inOrder(diskEntries.map(([, s]) => ofldOf(s)))
+      const diskScores = disk["scores.json"] ?? []
+      const diskParas = disk["paras.json"] ?? []
+      // (an item before any that names a spel goes with the first ofld)
+      const first = galleyOflds[0] ?? diskOflds[0]
+      const owned = (list) => ownersOf(list, ofldOfId).map((o) => o ?? first)
+      const diskScoreOwners = owned(diskScores)
+      const diskParaOwners = owned(diskParas)
+      const nbScoreOwners = owned(nb.scores)
+      const spanning = diskScores.map((score, i) => ({ i, oflds: ofldsOfScore(score, ofldOfId) })).filter((s) => s.oflds.length > 1)
+      const names = inOrder([...galleyOflds, ...diskOflds, ...diskScoreOwners, ...diskParaOwners])
+      const oflds = names.map((ofld) => {
+        const nbIds = nb.spels.filter(([, s]) => ofldOf(s) === ofld).map(([id]) => id)
+        const diskIds = diskEntries.filter(([, s]) => ofldOf(s) === ofld).map(([id]) => id)
+        const scoresOnDisk = diskScoreOwners.filter((o) => o === ofld).length
+        const scoresInNotebook = nbScoreOwners.filter((o) => o === ofld).length
+        const onDisk = diskIds.length > 0 || scoresOnDisk > 0 || diskParaOwners.includes(ofld)
+        const inGalley = galleyOflds.includes(ofld)
+        const edited = raw ? diskIds.filter((id) => raw.has(id) && !sameData(diskSpels.get(id), raw.get(id))).length : null
+        // changed: against what the notebook last exported (spels-raw.json), else against the spels in the folder
+        const base = (id) => raw && raw.has(id) ? raw.get(id) : diskSpels.get(id)
+        const changed = nbIds.filter((id) => !diskSpels.has(id) || !closeData(nbSpels.get(id), base(id))).length
+          + diskIds.filter((id) => !nbSpels.has(id)).length
+        const notes = []
+        if (inGalley && onDisk) {
+          const added = nbIds.filter((id) => !diskSpels.has(id)).length
+          const gone = diskIds.filter((id) => !nbSpels.has(id)).length
+          if (added || gone) notes.push(`${added} spel(s) only in the galley, ${gone} only in the folder: the text changed, so ids may have shifted`)
+          if (edited === null && diskIds.length) notes.push("no spels-raw.json in the folder: hand edits cannot be told")
+          const linearHere = nb.scores.filter((s, i) => nbScoreOwners[i] === ofld)
+          const diskHere = diskScores.filter((s, i) => diskScoreOwners[i] === ofld)
+          if (!sameData(linearHere, diskHere)) notes.push(`${scoresOnDisk} score(s) in the folder, ${scoresInNotebook} in the notebook: replacing would discard the folder's`)
+        }
+        let state
+        if (!inGalley) state = "orphan"
+        else if (!onDisk) state = "new"
+        else if (edited && changed) state = "edited, changed"
+        else if (edited) state = "edited"
+        else if (changed) state = "changed"
+        else state = "same"
+        return { ofld, state, onDisk, inGalley,
+          disk: { spels: diskIds.length, scores: scoresOnDisk, paras: diskParaOwners.filter((o) => o === ofld).length },
+          notebook: { spels: nbIds.length, scores: scoresInNotebook, paras: nb.paras.filter((p) => ofldOf(nbSpels.get(p[0])) === ofld).length },
+          edited, changed, notes }
+      })
+      return { oflds, spanning, diskScoreOwners, diskParaOwners, nbScoreOwners }
+    }
+
+    // One file's blocks in the merged order: the galley's oflds in the
+    // galley's order, then the folder's other oflds. `take` names the
+    // oflds whose items come from the notebook; the others keep the
+    // folder's items, in the folder's order. `drop` names oflds left out.
+    const mergeBlocks = ({ galleyOrder, diskOrder, take, drop, fromDisk, fromNotebook }) => {
+      const order = inOrder([...galleyOrder, ...diskOrder])
+      return order.filter((ofld) => !drop.has(ofld)).flatMap((ofld) => take.has(ofld) ? fromNotebook(ofld) : fromDisk(ofld))
+    }
+
+    // The merged files that go by ofld: { "spels.json": ..., ... } (only
+    // the files the notebook makes; a file the notebook does not make is
+    // not in the result). `take`: Set of ofld names taken from the
+    // notebook; `drop`: Set of ofld names (only in the folder) to leave out.
+    const mergeExport = (nb, disk, take, drop = new Set()) => {
+      const plan = planExport(nb, disk)
+      const nbSpels = new Map(nb.spels)
+      const diskEntries = disk["spels.json"] ?? []
+      const diskSpels = new Map(diskEntries)
+      const ofldOfId = (id) => diskSpels.has(id) ? ofldOf(diskSpels.get(id)) : nbSpels.has(id) ? ofldOf(nbSpels.get(id)) : null
+      const galleyOrder = inOrder(nb.spels.map(([, s]) => ofldOf(s)))
+      const diskOrder = plan.oflds.filter((r) => r.onDisk).map((r) => r.ofld)
+      const common = { galleyOrder, diskOrder, take, drop }
+      // records: [[id, spel], ...]
+      const ofRecords = (entries) => (ofld) => entries.filter(([, s]) => ofldOf(s) === ofld)
+      // lists whose items are owned by `owners`
+      const ofItems = (items, owners) => (ofld) => items.filter((item, i) => owners[i] === ofld)
+      const out = {}
+      out["spels.json"] = mergeBlocks({ ...common, fromDisk: ofRecords(diskEntries), fromNotebook: ofRecords(nb.spels) })
+      if (nb.withRaw) {
+        const diskRaw = disk["spels-raw.json"] ?? []
+        out["spels-raw.json"] = mergeBlocks({ ...common, fromDisk: ofRecords(diskRaw), fromNotebook: ofRecords(nb.spels) })
+      }
+      // (an item before any that names a spel goes with the first ofld)
+      const first = galleyOrder[0] ?? diskOrder[0]
+      const owned = (list) => ownersOf(list, ofldOfId).map((o) => o ?? first)
+      out["paras.json"] = mergeBlocks({ ...common, fromDisk: ofItems(disk["paras.json"] ?? [], plan.diskParaOwners), fromNotebook: ofItems(nb.paras, owned(nb.paras)) })
+      out["scores.json"] = mergeBlocks({ ...common, fromDisk: ofItems(disk["scores.json"] ?? [], plan.diskScoreOwners), fromNotebook: ofItems(nb.scores, plan.nbScoreOwners) })
+      const diskLinear = disk["scores-timeToRead.json"] ?? []
+      out["scores-timeToRead.json"] = mergeBlocks({ ...common, fromDisk: ofItems(diskLinear, owned(diskLinear)), fromNotebook: ofItems(nb.linear, owned(nb.linear)) })
+      if (nb.onsets || disk["onsets.json"]) {
+        const toEntries = (o) => Object.entries(o ?? {})
+        const ofOnsets = (entries) => (ofld) => entries.filter(([id]) => ofldOfId(id) === ofld)
+        out["onsets.json"] = Object.fromEntries(mergeBlocks({ ...common, fromDisk: ofOnsets(toEntries(disk["onsets.json"])), fromNotebook: ofOnsets(toEntries(nb.onsets)) }))
+      }
+      return out
+    }
+
+    // The scores a merge leaves, in order, for the table that shows them:
+    // [{ number, ofld, items, origin }], origin "folder" or "notebook".
+    const scoreTable = (nb, disk, take, drop = new Set()) => {
+      const plan = planExport(nb, disk)
+      const galleyOrder = inOrder(nb.spels.map(([, s]) => ofldOf(s)))
+      const diskOrder = plan.oflds.filter((r) => r.onDisk).map((r) => r.ofld)
+      const diskScores = disk["scores.json"] ?? []
+      const rows = []
+      inOrder([...galleyOrder, ...diskOrder]).filter((ofld) => !drop.has(ofld)).forEach((ofld) => {
+        const fromNotebook = take.has(ofld)
+        const [list, owners] = fromNotebook ? [nb.scores, plan.nbScoreOwners] : [diskScores, plan.diskScoreOwners]
+        list.forEach((score, i) => {
+          if (owners[i] === ofld) rows.push({ ofld, items: Array.isArray(score) ? score.length : 0, origin: fromNotebook ? "notebook" : "folder", generator: !Array.isArray(score) })
+        })
+      })
+      return rows.map((row, i) => ({ number: i, ...row }))
+    }
+
+    // The config: "keep" the folder's, "add" the keys it lacks (one level
+    // down in `fonts`), or "replace" it by the notebook's. `report`:
+    // which keys are missing in the folder, which differ.
+    const configChanges = (nbConfig, diskConfig) => {
+      if (!diskConfig) return { missing: Object.keys(nbConfig), differ: [] }
+      const missing = Object.keys(nbConfig).filter((k) => !(k in diskConfig))
+      const differ = Object.keys(nbConfig).filter((k) => k in diskConfig && !sameData(nbConfig[k], diskConfig[k]))
+      return { missing, differ }
+    }
+    const mergeConfig = (nbConfig, diskConfig, mode) => {
+      if (!diskConfig || mode === "replace") return nbConfig
+      if (mode === "keep") return diskConfig
+      const merged = { ...diskConfig }
+      for (const key of Object.keys(nbConfig)) {
+        if (!(key in merged)) merged[key] = nbConfig[key]
+        else if (key === "fonts" && merged.fonts && typeof merged.fonts === "object")
+          merged.fonts = { ...nbConfig.fonts, ...merged.fonts }
+      }
+      return merged
+    }
+  </script>
   <script id="6003" type="module">
     // Export: the files the player reads, in the shape its pages read
     // them. Save them into the piece's nbks/data/, or download them and
@@ -1483,28 +1736,48 @@
     // for a player page that keeps its own CSS: pass it to mount() and
     // the player warns if its type differs from the type the spels were
     // measured in.
+    //
+    // A piece is made ofld by ofld, and an export does not undo what was
+    // done to an earlier one. Saving MERGES with the folder (see the
+    // merge cell above): an ofld that is not in the folder yet is
+    // exported; an ofld that is there is left as it is (its spels, paras
+    // and scores, with any hand edits) unless you tick it to be
+    // replaced. Before anything is written, each file it replaces is
+    // copied into _export-backup/<date and time>/ in the folder.
+    //
     // The config to export is `config` above, with scoreSettings built
     // from `perScore` (config cell) if it names any scores:
     // expandScoreSettings needs the number of scores, which is known
-    // only here.
+    // only here (after the merge, for a save).
     // The galley's font names (the `fonts` table, config cell) go with
     // it: the player makes each spel's span from its record and this
     // table (spelHtml).
-    const exportedConfig = {
+    const configFor = (count) => ({
       ...config,
       ...(Object.keys(fonts).length ? { fonts } : {}),
-      ...(Object.keys(perScore).length ? { scoreSettings: expandScoreSettings(perScore, exportedScores.length) } : {})
-    }
+      ...(Object.keys(perScore).length ? { scoreSettings: expandScoreSettings(perScore, count) } : {})
+    })
+    const exportedConfig = configFor(exportedScores.length)
     // spels-raw.json: a copy of spels.json as the notebook makes it,
     // for when spels.json is edited by hand (positions, text).
-    // Compare them (`diff spels-raw.json spels.json`) to see the edits;
-    // the folder check below does not select a spels.json that differs
-    // from the spels-raw.json on disk, so a re-export doesn't lose them.
+    // Compare them (`diff spels-raw.json spels.json`) to see the edits.
+    // The merge uses it to tell which ofld has been edited by hand.
     const WITH_RAW = true
+    // what the notebook has, for the merge
+    const nbData = {
+      spels: Array.from(spels.entries()),
+      paras: paraList,
+      scores: exportedScores,
+      linear: scores,
+      onsets: onsets ? Object.fromEntries(Array.from(spels.keys(), (id, i) => [id, onsets[i]])) : null,
+      withRaw: WITH_RAW
+    }
+    // The notebook's own, complete files (what a save would write into an
+    // empty folder, and the downloads).
     const piece = {
       // [[id, spel], ...]: the player builds a Map from it
-      "spels.json": Array.from(spels.entries()),
-      ...(WITH_RAW ? { "spels-raw.json": Array.from(spels.entries()) } : {}),
+      "spels.json": nbData.spels,
+      ...(WITH_RAW ? { "spels-raw.json": nbData.spels } : {}),
       // [[spel ids of para 1], [para 2], ...] in text order
       "paras.json": paraList,
       // [[{id, duration}, ...] per para]. scores.json is what the
@@ -1518,7 +1791,7 @@
       "measured.json": measuredWith(config),
       // the onsets (seconds from the start of the recording) of the
       // performance, by spel id, if there is one
-      ...(onsets ? { "onsets.json": Object.fromEntries(Array.from(spels.keys(), (id, i) => [id, onsets[i]])) } : {})
+      ...(onsets ? { "onsets.json": nbData.onsets } : {})
     }
     // The text of each file as it is written: identical to an existing
     // file's when the data are the same.
@@ -1536,12 +1809,13 @@
     }
     const texts = Object.fromEntries(Object.entries(piece).map(([name, data]) => [name, toLines(data)]))
 
+
     // SAVING to the data folder. Where the browser allows it (Chrome,
     // Edge), pick this piece's nbks/data/ once (it is remembered; the
-    // browser asks permission again as needed). Each file is compared
-    // with the one already there, and you choose which to write:
-    // nothing is replaced until you press the button, and an identical
-    // file is left alone.
+    // browser asks permission again as needed). The files are merged
+    // with the ones already there (see above), each is compared with
+    // its old one, and you choose which to write: nothing is written
+    // until you press the button, and an identical file is left alone.
     const canSave = typeof window.showDirectoryPicker === "function"
     const FOLDER_NAME = "data"
     // one remembered folder per notebook
@@ -1609,46 +1883,124 @@
 
     const saver = () => {
       const status = html`<div></div>`
-      const table = html`<table></table>`
+      const ofldTable = html`<table></table>`
+      const configNote = html`<span style="color:gray"></span>`
+      const configChoice = html`<select><option value="add">add the keys the folder lacks</option><option value="keep">keep the folder's</option><option value="replace">replace it</option></select>`
+      const fileTable = html`<table></table>`
+      const scoreTable_ = html`<div></div>`
       const writeButton = html`<button disabled>Write the checked files</button>`
       const choose = html`<button>${canSave ? "Save to the data folder…" : "Saving to a folder is not supported by this browser: use the downloads"}</button>`
       choose.disabled = !canSave
       const say = (text, color = "gray") => { status.textContent = text; status.style.color = color }
       let folder = null
-      let plan = []
+      let disk = {}          // the parsed files of the folder (null: not there, or not JSON)
+      let diskTexts = {}     // their text (null: not there)
+      let plan = null
+      let ofldBoxes = []     // [{ ofld, state, box }]
+      let fileRows = []      // [{ name, box, text, ... }]
+      const wanted = new Map() // the checked state of a file, kept from one refresh to the next
+      const cell = (...content) => { const td = document.createElement("td"); td.append(...content); return td }
+      const names = Object.keys(piece)
+
+      const meaning = (row) => {
+        const bits = []
+        if (row.state === "new") bits.push("not in the folder: it will be exported")
+        else if (row.state === "orphan") bits.push("in the folder, not in the galley: kept (tick to drop it)")
+        else if (row.state === "same") bits.push("as exported: nothing to do (tick to replace its paras and scores by the notebook's)")
+        else {
+          if (row.edited) bits.push(`${row.edited} spel(s) edited by hand`)
+          if (row.changed) bits.push(`${row.changed} spel(s) differ from what was exported`)
+          bits.push("left as it is (tick to replace it by the notebook's)")
+        }
+        return [...bits, ...row.notes].join("; ")
+      }
+
+      // the merged text of every file, for the ofld that are ticked
+      const merge = () => {
+        const take = new Set(ofldBoxes.filter(({ state, box }) => box.checked && state !== "orphan").map(({ ofld }) => ofld))
+        const drop = new Set(ofldBoxes.filter(({ state, box }) => box.checked && state === "orphan").map(({ ofld }) => ofld))
+        const merged = mergeExport(nbData, disk, take, drop)
+        const count = merged["scores.json"].length
+        const out = {}
+        for (const name of names) {
+          if (name === "config.json") out[name] = toLines(mergeConfig(JSON.parse(JSON.stringify(configFor(count))), disk["config.json"], configChoice.value))
+          else if (name === "measured.json") out[name] = texts[name]
+          else out[name] = toLines(merged[name])
+        }
+        // a file the notebook does not make this time (onsets.json) that the folder has: left alone
+        return { take, drop, out, count }
+      }
+
+      const refresh = () => {
+        const { take, drop, out, count } = merge()
+        for (const r of fileRows) wanted.set(r.name, r.box.checked)
+        fileRows = names.map((name) => {
+          const old = diskTexts[name] ?? null
+          // identical in content is identical (a hand-formatted file is not rewritten for its layout)
+          const state = old === null ? "new" : old === out[name] || (disk[name] != null && sameData(disk[name], JSON.parse(out[name]))) ? "identical" : "differs"
+          const box = document.createElement("input")
+          box.type = "checkbox"
+          box.checked = state === "identical" ? false : (wanted.get(name) ?? !(disk[name] === null && old !== null))
+          const note = document.createElement("td")
+          note.textContent = state === "new" ? "new file" : state === "identical" ? "identical: nothing to write"
+            : (name === "measured.json" ? "REPLACES (it is the notebook's type; the folder's spels were measured in the one on disk): "
+              : name === "config.json" ? "CONFIG, " + configChoice.selectedOptions[0].textContent + ": "
+              : "MERGED with the folder's: ") + describeChange(old, out[name])
+          if (old !== null && disk[name] === null) note.textContent = "the folder's file is not valid JSON: not selected. " + note.textContent
+          note.style.color = state === "differs" ? "crimson" : "gray"
+          const row = document.createElement("tr")
+          row.append(cell(box), cell(name), note)
+          return { name, state, box, note, row, text: out[name] }
+        })
+        fileTable.replaceChildren(...fileRows.map(({ row }) => row))
+        // the scores a save leaves: their numbers are what scoreSettings and perScore count
+        const rows = scoreTable(nbData, disk, take, drop)
+        const list = html`<table></table>`
+        list.append(...rows.map((r) => {
+          const tr = document.createElement("tr")
+          tr.append(cell(String(r.number)), cell(r.ofld), cell(r.generator ? "a generator" : `${r.items} items`), cell(r.origin === "folder" ? "the folder's (kept)" : "the notebook's"))
+          return tr
+        }))
+        scoreTable_.replaceChildren(html`<p style="margin-bottom:0">The scores after the merge, by number (scoreSettings and perScore count them from 0):</p>`, list)
+        writeButton.disabled = false
+      }
 
       const check = async (pick) => {
         try {
           folder = await getFolder(pick)
-          const rows = []
-          for (const name of Object.keys(texts)) {
+          disk = {}; diskTexts = {}
+          const unreadable = []
+          for (const name of [...names, "onsets.json"]) {
             const old = await readIfThere(folder, name)
-            rows.push({ name, old, state: old === null ? "new" : old === texts[name] ? "identical" : "differs" })
+            diskTexts[name] = old
+            try { disk[name] = old === null ? null : JSON.parse(old) } catch (error) { disk[name] = null; unreadable.push(name) }
           }
-          const rawOld = rows.find((r) => r.name === "spels-raw.json")?.old ?? null
-          plan = rows.map(({ name, old, state }) => {
+          plan = planExport(nbData, disk)
+          ofldBoxes = plan.oflds.map((row) => {
             const box = document.createElement("input")
             box.type = "checkbox"
-            // hand-edited: spels.json differs from the spels-raw.json
-            // written with it
-            const edited = name === "spels.json" && old !== null && rawOld !== null && old !== rawOld
-            // an identical file need not be written, nor a hand-edited one
-            box.checked = state !== "identical" && !edited
-            const note = document.createElement("td")
-            note.textContent = state === "new" ? "new file" : state === "identical" ? "identical: nothing to replace"
-              : (edited ? "HAND-EDITED (it differs from spels-raw.json), not selected. " : "") + "REPLACES: " + describeChange(old, texts[name])
-            note.style.color = state === "differs" ? "crimson" : "gray"
-            const cell = (...content) => { const td = document.createElement("td"); td.append(...content); return td }
-            const row = document.createElement("tr")
-            row.append(cell(box), cell(name), note)
-            return { name, state, box, note, row }
+            box.checked = row.state === "new"
+            box.onchange = refresh
+            const note = cell(meaning(row))
+            note.style.color = row.state === "new" ? "green" : row.state === "same" ? "gray" : "darkorange"
+            const tr = document.createElement("tr")
+            tr.append(cell(box), cell(row.ofld), cell(row.state), cell(`${row.notebook.spels} spels, ${row.notebook.scores} score(s)`), cell(row.onDisk ? `${row.disk.spels} spels, ${row.disk.scores} score(s)` : "-"), note)
+            row.tr = tr
+            return { ofld: row.ofld, state: row.state, box }
           })
-          table.replaceChildren(...plan.map(({ row }) => row))
-          writeButton.disabled = false
+          const head = document.createElement("tr")
+          head.append(...["take / replace / drop", "ofld", "state", "in the galley", "in the folder", ""].map((t) => { const th = document.createElement("th"); th.textContent = t; th.style.textAlign = "left"; return th }))
+          ofldTable.replaceChildren(head, ...plan.oflds.map((row) => row.tr))
+          configChoice.onchange = refresh
+          const changes = configChanges(JSON.parse(JSON.stringify(configFor(exportedScores.length))), disk["config.json"])
+          configNote.textContent = disk["config.json"] ? ` Missing in the folder: ${changes.missing.join(", ") || "none"}. Different: ${changes.differ.join(", ") || "none"}.` : ""
+          refresh()
           const warnings = []
           if (folder.name !== FOLDER_NAME) warnings.push(`The folder is called "${folder.name}", not "${FOLDER_NAME}": is it this piece's nbks/data/?`)
-          if (rows.every(({ state }) => state === "new")) warnings.push("None of these files is in this folder yet: is it the right folder?")
-          if (!onsets) warnings.push("No performance has been aligned: scores.json is the LINEAR scores, which would replace performed ones.")
+          if (names.every((name) => diskTexts[name] === null)) warnings.push("None of these files is in this folder yet: is it the right folder?")
+          if (unreadable.length) warnings.push(`Not valid JSON in the folder (left alone): ${unreadable.join(", ")}.`)
+          if (plan.spanning.length) warnings.push(`A score should stay within one ofld; the folder's score(s) ${plan.spanning.map((s) => `${s.i} (${s.oflds.join(" + ")})`).join(", ")} span several.`)
+          if (!onsets && plan.oflds.some((r) => r.state !== "new" && r.state !== "orphan")) warnings.push("No performance has been aligned: an ofld that is replaced gets the LINEAR scores.")
           say(`Folder: ${folder.name}/. ${warnings.join(" ")}`.trim(), warnings.length ? "darkorange" : "gray")
         } catch (error) {
           if (error.name !== "AbortError") say(`Could not open the folder: ${error.message}`, "crimson")
@@ -1657,37 +2009,55 @@
 
       const write = async () => {
         writeButton.disabled = true
-        for (const { name, box, note } of plan) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)
+        let backups = null
+        let written = 0
+        for (const { name, box, note, text } of fileRows) {
           if (!box.checked) continue
           try {
+            // the file it replaces is copied first; if that fails nothing is replaced
+            const old = diskTexts[name]
+            if (old !== null && old !== undefined) {
+              backups ??= await (await folder.getDirectoryHandle("_export-backup", { create: true })).getDirectoryHandle(stamp, { create: true })
+              const copy = await (await backups.getFileHandle(name, { create: true })).createWritable()
+              await copy.write(old)
+              await copy.close()
+            }
             const writable = await (await folder.getFileHandle(name, { create: true })).createWritable()
-            await writable.write(texts[name])
+            await writable.write(text)
             await writable.close()
-            note.textContent = "written"
+            note.textContent = "written" + (old != null ? ` (the old one is in _export-backup/${stamp}/)` : "")
             note.style.color = "green"
             box.checked = false
+            written++
           } catch (error) {
             note.textContent = `not written: ${error.message}`
             note.style.color = "crimson"
           }
         }
+        // read the folder again: the ofld are now as exported
+        if (written) { await check(false); say(`Wrote ${written} file(s)${backups ? `; the files they replaced are in ${folder.name}/_export-backup/${stamp}/` : ""}.`, "green") }
         writeButton.disabled = false
       }
 
       choose.onclick = () => check(true)
       writeButton.onclick = write
-      return html`<div>${choose}${writeButton}${status}${table}</div>`
+      return html`<div>${choose}${writeButton}${status}
+        <p style="margin-bottom:0">Ofld: tick the ones to take from the notebook (new ones are ticked; ticking one that is in the folder replaces its spels, paras and scores):</p>${ofldTable}
+        <p style="margin-bottom:0">The config: ${configChoice}${configNote}</p>
+        <p style="margin-bottom:0">Files:</p>${fileTable}${scoreTable_}</div>`
     }
 
-    // The downloads, for a browser that cannot save to a folder (or to
-    // save elsewhere).
+    // The downloads: the notebook's own, complete files (not merged with
+    // a folder), for a browser that cannot save to a folder (or to save
+    // elsewhere).
     const links = Object.entries(texts).map(([name, text]) => {
       const url = URL.createObjectURL(new Blob([text], { type: "application/json" }))
       invalidation.then(() => URL.revokeObjectURL(url))
       return html`<a href="${url}" download="${name}">${name}</a>`
     })
     display(saver())
-    display(html`<p>Or download: ${links.flatMap((a, i) => (i ? [" · ", a] : [a]))}</p>`)
+    display(html`<p>Or download the notebook's own files, complete (not merged with the folder): ${links.flatMap((a, i) => (i ? [" · ", a] : [a]))}</p>`)
   </script>
   <script id="5876" type="text/markdown">
     ---

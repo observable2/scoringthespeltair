@@ -172,6 +172,28 @@ const endsOfld = (sNum, { paras, spels }) => {
   return here === undefined || next === undefined || here !== next;
 };
 
+// The ofld a score is in: the ofld of the first spel it names. A score
+// that names none (a generator, only PAUSEs) and a spel with no recorded
+// ofld give undefined.
+const ofldOfScore = (score, spels) => {
+  if (!Array.isArray(score)) return undefined;
+  for (const item of score) {
+    const spel = typeof item?.id === "string" ? spels?.get(item.id) : undefined;
+    if (spel) return spel.ofld;
+  }
+  return undefined;
+};
+
+// With cycleScores a pass plays every score in turn and a score is not a
+// paragraph; but it still ends a field when the next score is in another
+// ofld. Both ofld must be known (a generator, or spels without an
+// `ofld`, never end one). The cycle's last score is not covered: the end
+// of the cycle has cycleGap.
+const scoreEndsField = (sNum, { scores, spels }) => {
+  const here = ofldOfScore(scores?.[sNum], spels), next = ofldOfScore(scores?.[sNum + 1], spels);
+  return here !== undefined && next !== undefined && here !== next;
+};
+
 // The gap after a score, in ms (before durationScale). A score that
 // ends a unit with its own gap uses that gap in place of interScoreMs:
 // the end of a field (interFieldMs) outranks the end of a paragraph
@@ -179,13 +201,18 @@ const endsOfld = (sNum, { paras, spels }) => {
 //   settings.interFieldMs ?? settings.interScoreMs ??
 //   config.interFieldMs ?? config.interScoreMs
 // A config without interFieldMs / interParaMs (a legacy one) therefore
-// gives interScoreMs as always. With cycleScores a score is not a
-// paragraph, so no unit ends (only the cycle's end, see cycleGap). A
-// score ends a field if the next paragraph's first spel is in another
-// ofld, or if it is the last paragraph; spels without an `ofld` never
-// end one.
-function scoreGap(sNum, { config, settings = {}, paras, spels }) {
-  if (config.cycleScores || !paras?.[sNum]) return settings.interScoreMs ?? config.interScoreMs;
+// gives interScoreMs as always. Without cycleScores a score ends a
+// field if the next paragraph's first spel is in another ofld, or if it
+// is the last paragraph. With cycleScores a score is not a paragraph, so
+// only the field can end (interParaMs never applies): when the next
+// score is in another ofld (scoreEndsField). Spels without an `ofld`
+// never end one.
+function scoreGap(sNum, { config, settings = {}, paras, spels, scores }) {
+  if (config.cycleScores) {
+    if (scoreEndsField(sNum, { scores, spels })) return settings.interFieldMs ?? settings.interScoreMs ?? config.interFieldMs ?? config.interScoreMs;
+    return settings.interScoreMs ?? config.interScoreMs;
+  }
+  if (!paras?.[sNum]) return settings.interScoreMs ?? config.interScoreMs;
   if (endsField(sNum, { paras, spels })) return settings.interFieldMs ?? settings.interScoreMs ?? config.interFieldMs ?? config.interScoreMs;
   return settings.interParaMs ?? settings.interScoreMs ?? config.interParaMs ?? config.interScoreMs;
 }
@@ -223,4 +250,4 @@ function resolveFade(config, settings = {}) {
 // of the cycle may override it. It comes after the score's own gap.
 const cycleGap = ({ config, settings = {} }) => settings.interCycleMs ?? config.interCycleMs;
 
-export { scoreGap, endsField, endsOfld, resolveFade, fadeOptions, cycleGap, durationOf, sumDurations, sumPauses, fadeDelay, readingTimes, pauseItem, toggleItems, scoreFromTimings, resolveScore };
+export { scoreGap, endsField, endsOfld, scoreEndsField, ofldOfScore, resolveFade, fadeOptions, cycleGap, durationOf, sumDurations, sumPauses, fadeDelay, readingTimes, pauseItem, toggleItems, scoreFromTimings, resolveScore };
