@@ -58,7 +58,7 @@
   "sideEffects": false,
   "scripts": {
     "test": "node --test",
-    "preview": "notebooks preview --root nbks --template nbks/custom.tmpl",
+    "preview": "rm -rf node_modules/.vite && notebooks preview --root nbks --template nbks/custom.tmpl",
     "build": "notebooks build --root nbks --template nbks/custom.tmpl --out ../dist -- nbks/*.html"
   },
   "devDependencies": {
