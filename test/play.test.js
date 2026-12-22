@@ -1,6 +1,6 @@
 // play() smoke test: runs the real loop on a tiny fake document (jsdom,
-// if available) with 1 ms durations, with the legacy key name
-// startingPoint and the current startPara, and with fadeWords 0.
+// if available) with 1 ms durations, from the start and from a later
+// ofld (startField), and with fadeWords 0.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -26,12 +26,10 @@ const record = () => {
   return seen;
 };
 
-// NB: with cycleScores off, scoreNum starts at 0 whatever the start
-// paragraph (the TODO in play.js: "allow multiple scores per para");
-// startPara only chooses which paragraph's spels fadeWords 0 clears.
-const run = async (extra) => {
+const run = async (extra, { ofld } = {}) => {
   const { play } = await import("../play.js");
   const { field, spels, paras, scores } = setup();
+  if (ofld) for (const [id, o] of Object.entries(ofld)) spels.get(id).ofld = o;
   const seen = record();
   const config = { ...base, ...extra };
   play(config, field, spels, paras, scores);
@@ -42,15 +40,26 @@ const run = async (extra) => {
   return { seen: seen.slice(0, 6), stoppedAt: n, after: seen.length };
 };
 
-test("play(): startPara and the legacy startingPoint behave identically; running = false stops it", { skip: !JSDOM }, async () => {
-  const a = await run({ startPara: 1 });
-  const b = await run({ startingPoint: 1 });
+test("play(): running = false stops it; a cycle plays every score in order", { skip: !JSDOM }, async () => {
+  const a = await run({});
   assert.ok(a.seen.length >= 3, "it played");
-  assert.deepEqual(a.seen, b.seen);
+  assert.deepEqual(a.seen.slice(0, 3), ["a", "b", "c"]);
   assert.ok(a.after - a.stoppedAt <= 3, "stopped within a spel or two");
 });
 
-test("play(): a config with neither start key starts at 0 (no NaN)", { skip: !JSDOM }, async () => {
+test("play(): startField starts every cycle at the first score of an ofld, skipping the scores before it", { skip: !JSDOM }, async () => {
+  // score 0 (a, b) is in f1, score 1 (c) in f2
+  const ofld = { a: "f1", b: "f1", c: "f2" };
+  assert.deepEqual((await run({ startField: 0 }, { ofld })).seen.slice(0, 6), ["a", "b", "c", "a", "b", "c"]);
+  assert.deepEqual((await run({ startField: 1 }, { ofld })).seen.slice(0, 6), ["c", "c", "c", "c", "c", "c"]);
+  assert.deepEqual((await run({ startField: "f2" }, { ofld })).seen.slice(0, 3), ["c", "c", "c"]);
+  // an ofld that is not there: from the first score (and a warning)
+  const warn = console.warn; const warned = []; console.warn = (m) => warned.push(m);
+  try { assert.deepEqual((await run({ startField: 5 }, { ofld })).seen.slice(0, 3), ["a", "b", "c"]); } finally { console.warn = warn; }
+  assert.match(warned.join("\n"), /startField 5/);
+});
+
+test("play(): a config with no start key starts at the first score (no NaN)", { skip: !JSDOM }, async () => {
   const r = await run({});
   assert.deepEqual(r.seen.slice(0, 3), ["a", "b", "c"]);
 });
@@ -109,7 +118,7 @@ test("play(): a score may name a generator (options.generators), made anew each 
     ba: (ctx, first) => { made++; return [{ id: first, duration: 1 }, { id: "b", duration: 1 }, { id: first, duration: 1 }]; },
   };
   const scores = [[{ id: "c", duration: 1 }], { generator: "ba", args: ["a"] }];
-  const config = { ...base, cycleScores: true };
+  const config = { ...base };
   play(config, field, spels, paras, scores, { generators });
   await new Promise((r) => setTimeout(r, 150));
   config.running = false;
@@ -117,55 +126,54 @@ test("play(): a score may name a generator (options.generators), made anew each 
   assert.ok(made >= 1, "the generator was called");
 });
 
-test("scoreGap: the unit a score ends has its own gap; the score's settings come first; legacy configs keep interScoreMs", async () => {
-  const { scoreGap, cycleGap } = await import("../score.js");
-  const spels = new Map([["a", { ofld: "f1" }], ["b", { ofld: "f1" }], ["c", { ofld: "f2" }]]);
-  // a, b end paras within f1; b also ends f1; c is last
-  const paras = [["a"], ["b"], ["c"]];
-  const config = { interScoreMs: 5, interParaMs: 10, interFieldMs: 20, interCycleMs: 40 };
-  const gap = (n, c = config, settings) => scoreGap(n, { config: c, settings, paras, spels });
-  assert.equal(gap(0), 10); // ends a para
-  // ends a para and a field: the field outranks
-  assert.equal(gap(1), 20);
-  // last para of the cycle: it ends its field too (the cycle gap
-  // follows)
-  assert.equal(gap(2), 20);
-  // the score overrides the field gap
-  assert.equal(gap(1, config, { interFieldMs: 7 }), 7);
-  assert.equal(gap(0, config, { interParaMs: 3 }), 3);
-  // what the score says beats the config's unit gap
-  assert.equal(gap(0, config, { interScoreMs: 2 }), 2);
-  // legacy config: no unit gaps
-  assert.equal(gap(1, { interScoreMs: 5 }), 5);
-  // a score is not a para
-  assert.equal(scoreGap(0, { config: { ...config, cycleScores: true }, paras, spels }), 5);
-  // no ofld recorded: no fields
-  assert.equal(scoreGap(0, { config, paras, spels: new Map([["a", {}], ["b", {}], ["c", {}]]) }), 10);
-  // ... not even at the end
-  assert.equal(scoreGap(2, { config, paras, spels: new Map([["a", {}], ["b", {}], ["c", {}]]) }), 10);
+test("scoreGap: a score that ends a field has its own gap; the score's settings come first; legacy configs keep interScoreMs", async () => {
+  const { scoreGap, scoreEndsField, ofldOfScore, cycleGap } = await import("../score.js");
+  const spels = new Map([["a", { ofld: "f1" }], ["b", { ofld: "f1" }], ["c", { ofld: "f2" }], ["d", { ofld: "f2" }]]);
+  // two scores of f1 (the second reads b first), a PAUSE-led score of f2, a generator, then another f2 score
+  const scores = [[{ id: "a", duration: 1 }, { id: "b", duration: 1 }], [{ id: "b", duration: 1 }], [{ id: "PAUSE", duration: 5 }, { id: "c", duration: 1 }], "chorus", [{ id: "d", duration: 1 }]];
+  const config = { interScoreMs: 5, interFieldMs: 20, interCycleMs: 40 };
+  const gap = (n, settings, c = config, sp = spels, next) => scoreGap(n, { config: c, settings, spels: sp, scores, next });
+  assert.deepEqual([0, 1, 2, 3, 4].map((n) => ofldOfScore(scores[n], spels)), ["f1", "f1", "f2", undefined, "f2"]);
+  assert.equal(gap(0), 5, "next score is in the same ofld: interScoreMs");
+  assert.equal(gap(1), 20, "the next score is in f2: the field ends");
+  assert.equal(gap(2), 5, "the next score is a generator: not known to end a field");
+  assert.equal(gap(3), 5, "a generator is not known to end one either");
+  assert.equal(gap(4), 20, "the cycle's last score: the next cycle starts at score 0, in f1, so it ends f2 (interCycleMs follows)");
+  assert.equal(gap(1, { interFieldMs: 7 }), 7, "the score's own settings come first");
+  assert.equal(gap(1, { interScoreMs: 2 }), 2, "what the score says beats the config's field gap");
+  assert.equal(gap(0, { interScoreMs: 2 }), 2);
+  assert.equal(gap(1, undefined, { interScoreMs: 5 }), 5, "legacy config: no field gap");
+  assert.equal(gap(1, undefined, config, new Map([["a", {}], ["b", {}], ["c", {}], ["d", {}]])), 5, "no ofld recorded: no fields");
+  assert.equal(scoreEndsField(1, { scores, spels }), true);
+  assert.equal(scoreEndsField(0, { scores, spels }), false);
+  // the score played next is not always the next in the array: a cycle
+  // that starts at f2 plays score 4 and then 0 (f1)
+  assert.equal(scoreEndsField(4, { scores, spels, next: 0 }), true);
+  assert.equal(scoreEndsField(4, { scores, spels, next: 4 }), false, "one score alone: the same ofld");
+  assert.equal(gap(4, undefined, config, spels, 0), 20);
+  assert.equal(gap(2, undefined, config, spels, 1), 20, "a cycle that plays score 1 after score 2: f2 to f1");
   assert.equal(cycleGap({ config }), 40);
   assert.equal(cycleGap({ config, settings: { interCycleMs: 1 } }), 1);
 });
 
-test("scoreGap with cycleScores: interFieldMs after a score whose next score is in another ofld", async () => {
-  const { scoreGap, scoreEndsField, ofldOfScore } = await import("../score.js");
-  const spels = new Map([["a", { ofld: "f1" }], ["b", { ofld: "f1" }], ["c", { ofld: "f2" }], ["d", { ofld: "f2" }]]);
-  // two scores of f1 (the second reads b first), a PAUSE-led score of f2, a generator, then another f2 score
-  const scores = [[{ id: "a", duration: 1 }, { id: "b", duration: 1 }], [{ id: "b", duration: 1 }], [{ id: "PAUSE", duration: 5 }, { id: "c", duration: 1 }], "chorus", [{ id: "d", duration: 1 }]];
-  const config = { cycleScores: true, interScoreMs: 5, interParaMs: 10, interFieldMs: 20, interCycleMs: 40 };
-  const gap = (n, settings, c = config, sp = spels) => scoreGap(n, { config: c, settings, spels: sp, scores });
-  assert.deepEqual([0, 1, 2, 3, 4].map((n) => ofldOfScore(scores[n], spels)), ["f1", "f1", "f2", undefined, "f2"]);
-  assert.equal(gap(0), 5, "next score is in the same ofld: interScoreMs, never interParaMs");
-  assert.equal(gap(1), 20, "the next score is in f2: the field ends");
-  assert.equal(gap(2), 5, "the next score is a generator: not known to end a field");
-  assert.equal(gap(3), 5, "a generator is not known to end one either");
-  assert.equal(gap(4), 5, "the cycle's last score: interScoreMs (interCycleMs follows)");
-  assert.equal(gap(1, { interFieldMs: 7 }), 7, "the score's own settings come first");
-  assert.equal(gap(1, { interScoreMs: 2 }), 2);
-  assert.equal(gap(1, undefined, { cycleScores: true, interScoreMs: 5 }), 5, "legacy config: no field gap");
-  assert.equal(gap(1, undefined, config, new Map([["a", {}], ["b", {}], ["c", {}], ["d", {}]])), 5, "no ofld recorded: no fields");
-  assert.equal(scoreEndsField(1, { scores, spels }), true);
-  assert.equal(scoreEndsField(0, { scores, spels }), false);
+test("scoreGap: interParaMs is the gap after a score whose last spel ends a para; a field outranks it; with none set, paras make no gap", async () => {
+  const { scoreGap, scoreEndsPara } = await import("../score.js");
+  const spels = new Map([["a", { ofld: "f1" }], ["b", { ofld: "f1" }], ["c", { ofld: "f1" }], ["d", { ofld: "f2" }]]);
+  const paras = [["a", "b"], ["c"], ["d"]];
+  const it = (...ids) => ids.map((id) => ({ id, duration: 1 }));
+  // 0: a b (ends para 0); 1: a only (mid-para); 2: c, then a PAUSE (ends para 1; the trailing PAUSE does not count); 3: a generator; 4: d (ends para 2 and, going round to score 0, the field f2)
+  const scores = [it("a", "b"), it("a"), [...it("c"), { id: "PAUSE", duration: 5 }], "chorus", it("d")];
+  assert.deepEqual([0, 1, 2, 3, 4].map((n) => scoreEndsPara(n, { scores, paras })), [true, false, true, false, true]);
+  const config = { interScoreMs: 5, interParaMs: 10, interFieldMs: 20, interCycleMs: 40 };
+  const gap = (n, c = config, settings) => scoreGap(n, { config: c, settings, scores, spels, paras });
+  assert.equal(gap(0), 10, "ends a para, not a field");
+  assert.equal(gap(1), 5, "mid-para");
+  assert.equal(gap(2), 10, "ends a para; the next score (a generator) is not known to be in another ofld, so no field");
+  assert.equal(gap(3), 5, "a generated score names no spel: no para");
+  assert.equal(gap(4), 20, "ends a para and a field (the cycle goes round to f1): the field outranks");
+  assert.equal(gap(0, config, { interParaMs: 3 }), 3, "the score's own settings first");
+  assert.equal(gap(0, config, { interScoreMs: 2 }), 2, "what the score says beats the config's unit gap");
+  assert.equal(gap(0, { interScoreMs: 5 }), 5, "no interParaMs: paras make no gap");
 });
 
 test("centerField(): publishes the extent's left, width, top and height in vw", { skip: !JSDOM }, async () => {
@@ -216,7 +224,7 @@ const fadeStates = async (extra, { settings, scores: scoresIn, paras: parasIn, r
   };
   new dom.window.MutationObserver(snap).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["class"] });
   const config = { running: true, PRODUCTION: true, charFades: true, charIntervalMs: 1, durationScale: 0.1, interCycleMs: 50,
-    interScoreMs: 0, interParaMs: 0, interFieldMs: 0, clearPauseMs: 0, fieldFadeMs: 1, creditsPauseMs: 0, ...extra };
+    interScoreMs: 0, interFieldMs: 0, clearPauseMs: 0, fieldFadeMs: 1, creditsPauseMs: 0, ...extra };
   if (settings) config.scoreSettings = settings;
   play(config, field, spels, paras, scores);
   for (const [ms, fn] of during) setTimeout(() => fn(config), ms);
@@ -237,14 +245,9 @@ test("play(): fadeOut \"ofld\" keeps an ofld's spels until the score that ends i
   assert.deepEqual(states.slice(0, 6), ["a", "ab", "abc", "", "d", ""]);
 });
 
-test("play(): with cycleScores, fadeOut \"ofld\" fades an ofld's spels after the score whose next score is in another ofld", { skip: !JSDOM }, async () => {
-  const states = await fadeStates({ fadeOut: "ofld", cycleScores: true });
-  assert.deepEqual(states.slice(0, 6), ["a", "ab", "abc", "", "d", ""]);
-});
-
-test("play(): with cycleScores, interFieldMs is the gap after the score that ends an ofld, and only there", { skip: !JSDOM }, async () => {
+test("play(): interFieldMs is the gap after the score that ends an ofld, and only there", { skip: !JSDOM }, async () => {
   // the gap comes before the fade: the time from "abc" to the fade is c's duration plus the gap
-  const [field, none] = [await fadeStates({ fadeOut: "ofld", cycleScores: true, interFieldMs: 2000 }), await fadeStates({ fadeOut: "ofld", cycleScores: true, interFieldMs: 0 })];
+  const [field, none] = [await fadeStates({ fadeOut: "ofld", interFieldMs: 2000 }), await fadeStates({ fadeOut: "ofld", interFieldMs: 0 })];
   const wait = (s) => s.times[s.indexOf("")] - s.times[s.indexOf("abc")];
   assert.ok(wait(field) - wait(none) > 120, `the field gap (0.1 x 2000 ms) is waited: ${wait(field)} against ${wait(none)}`);
   // not between scores inside an ofld

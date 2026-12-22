@@ -15,13 +15,13 @@
     // THE ENGINE, from GitHub through jsDelivr: the one place this
     // page names its version (the tag scoring-template.html uses
     // too; a new release is a change to this one line).
-    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.18.0";
+    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.20.0";
     const { createConfig, typeCss, mount, play } = await import(`${engine}/index.js`);
 
     // THE CONFIG, as exported by the notebook (config.json): the
     // engine's defaults plus the piece's settings, so the notebook
     // and this player cannot disagree. Player-only overrides go in
-    // the second argument, e.g. { startPara: 2, running: false }
+    // the second argument, e.g. { startField: 1, running: false }
     // while debugging.
     const config = createConfig(await FileAttachment("./data/config.json").json(), {});
   </script>

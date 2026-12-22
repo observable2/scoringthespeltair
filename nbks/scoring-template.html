@@ -3,7 +3,7 @@
   <title>Scoring Template</title>
   <script id="1" type="text/markdown" output="frame">
     # Scoring Template
-    ### Version 1.6.0
+    ### Version 1.8.0
     ## Scoring the Spelt Air
     ### *This is the working document, Fall 2026*
     *Scoring the Spelt Air* is a gathering of tools and conventions that will
@@ -25,7 +25,7 @@
     // "@v0.5.0" pins it. To move to a new release, change this
     // tag (scripts/bump.js does it for a whole project; see the
     // engine's README, "Releases").
-    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.18.0";
+    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.20.0";
     const load = async (f) => {
       try { return await import(`${engine}/${f}`); }
       catch (e) { throw new Error(`Could not load the engine file ${f} from ${engine} (offline, or tag missing?): ${e.message}`); }
@@ -84,15 +84,16 @@
 
       // Gaps (ms):
       // interScoreMs: 3000, // after a score ...
-      // interParaMs: 1000,  // ... after one ending a para
+      // interParaMs: none,  // ... after one ending a para
       // interFieldMs: 3000, // ... after one ending an ofld
       // interCycleMs: 3000, // at the start and at each cycle's end
       // clearPauseMs: 1300, // dark time after a fade
       // creditsPauseMs: 0,  // #byline shown at cycle end
 
-      // startPara: 0,       // paragraph a cycle starts at
-      // cycleScores: false, // true: a cycle plays every
-      //   score in turn (see scoreSettings)
+      // startField: 0,     // the ofld a cycle starts at, skipping
+      //   the scores before it (debugging): 0, the first score;
+      //   n, the first score in the n-th ofld (from 0); or a
+      //   name ("ofld3")
 
       // --- PAGE: applied by the page's CSS. Defaults shown.
       // fadeMs: 1300,       // fade of a character (charFades)
@@ -290,14 +291,14 @@
     // Boxes (px) of all the spel spans of a spanned element, in order.
     // A copy is measured in a hidden, attached host (offsets need a
     // rendered element); the spans are positioned by vw font sizes, so
-    // the host's width doesn't matter. The copy has no ofld rules, so
+    // the host's width doesn't matter. The copy has no ofld rules or gaps, so
     // vertical positions are those of the unbroken text, "virtually".
     // With keepRules the rules stay, so the boxes are as displayed.
     const inHost = (elem, keepRules, measure) => {
       const host = document.createElement("div");
       host.style.cssText = "position:absolute;left:0;top:0;visibility:hidden;pointer-events:none";
       const box = elem.cloneNode(true);
-      if (!keepRules) box.querySelectorAll(".ofld-rule").forEach((hr) => hr.remove());
+      if (!keepRules) box.querySelectorAll(".ofld-rule, .ofld-gap").forEach((hr) => hr.remove());
       host.append(box);
       document.body.append(host);
       try {
@@ -473,7 +474,9 @@
     //     again at 0, and blank lines before its first spel count. The spels' vertical measurements, taken from this
     //     element, are therefore actual ones;
     //   - every ofld after the first is preceded by <hr
-    //     class="ofld-rule">. The rules are for the maker only:
+    //     class="ofld-rule">, and by an <div class="ofld-gap"> where
+    //     a lifted clmn is taller than the rest of its ofld. The rules
+    //     and gaps are for the maker only:
     //     getSpelArray measures without them, so that vertical
     //     positions stay "virtual" (each ofld measured from the top of
     //     its top-most spel box).
@@ -488,7 +491,8 @@
       // wrappers are display only: getSpelArray leaves them out.)
       decorateGalley(elem, parsed);
       // rules first: they only split text nodes, never change the text
-      parsed.ofld.filter((o) => parsed.spel.length && o.start > parsed.spel[0].start).forEach((o) => {
+      const ruled = parsed.ofld.filter((o) => parsed.spel.length && o.start > parsed.spel[0].start);
+      ruled.forEach((o) => {
         const hr = document.createElement("hr");
         hr.className = "ofld-rule";
         insertAtOffset(elem, o.start, hr);
@@ -556,6 +560,28 @@
           div.style.cssText = `position:absolute;left:0;margin-top:${-r3(pxToVw(lift))}vw`;
           wrapRange(elem, e.start, e.end, div);
         });
+      // A lifted clmn left the flow, so an ofld is only as tall as its
+      // clmn that stayed, and the rule that ends it (with the next
+      // ofld after it) would cut across a taller clmn. Push each rule,
+      // in order, below the lowest spel of the ofld before it, with an
+      // <div class="ofld-gap"> (display only, like the rule).
+      ruled.forEach((o, k) => {
+        const from = parsed.ofld[parsed.ofld.indexOf(o) - 1]?.start ?? 0;
+        const hr = elem.querySelectorAll(".ofld-rule")[k];
+        const need = inHost(elem, true, (box, boxRect) => {
+          const rule = box.querySelectorAll(".ofld-rule")[k].getBoundingClientRect().top;
+          const bottoms = Array.from(box.querySelectorAll("span.spelm"))
+            .filter((span) => parsed.spel[span.dataset.i].start >= from && parsed.spel[span.dataset.i].start < o.start)
+            .map((span) => span.getBoundingClientRect().bottom);
+          return bottoms.length ? Math.max(...bottoms) - rule : 0;
+        });
+        if (need > 0) {
+          const gap = document.createElement("div");
+          gap.className = "ofld-gap";
+          gap.style.cssText = `height:calc(${r3(pxToVw(need))}vw + 0.4em)`;
+          hr.before(gap);
+        }
+      });
       // The lifted clmns left the flow, so the copy would be only as
       // tall as the clmn that stayed. Make it at least as tall as the
       // tallest clmn: down to the lowest spel, as displayed.
@@ -734,8 +760,8 @@
     // white-space: pre, so its whitespace is respected). The last spel
     // of a para carries no such gap and no end-of-para duration: what
     // follows the end of a para or field is the engine's to time, with
-    // config.interParaMs and interFieldMs (a score may override them:
-    // see scoreSettings), not the score's.
+    // config.interScoreMs, interParaMs and interFieldMs (a score may
+    // override them: see scoreSettings), not the score's.
     const romanize = /\p{Script=Han}/u.test(layout.text) ? await loadRomanize() : null
     const readOptions = { whitespace: "respect", romanize }
     const scores = paraList.map((ids) =>
@@ -1500,12 +1526,28 @@
     - an ofld that is **not in the folder yet** is exported (its spels,
       its para and its linear score are added after the others);
     - an ofld that **is** in the folder is left exactly as it is, with its
-      hand edits, unless you tick it to be replaced. The table says whether
+      hand edits, unless you choose to replace it. The table says whether
       its spels were edited by hand (they differ from `spels-raw.json`, the
       notebook's own record of what it exported) and whether the galley
       has changed since;
+    - an ofld whose **text has changed** (spels joined to their punctuation,
+      words changed or added), or whose ids have shifted because text was
+      added before it, can be set to **new text, keep the folder's scores**.
+      Its spels, paras and linear score then come from the notebook, and
+      the folder's scores are put on the new spels: the characters of the
+      old and the new spels are matched in order, and each old spel goes
+      to the new spel that holds its text (`alone` and `?` both go to
+      `alone?`; a reworded `I` goes to the `we` that stands where it
+      stood). An item whose spel is gone is left out, and its time goes to
+      the item before it, so the rest of the score keeps its timing;
+      items of spels that were joined become one. The table says what was
+      found, and lists the spels of the new text that no score plays (they
+      would never show: add them to the scores by hand). If the text is
+      the same and only the ids shifted, the hand edits of the spels
+      (their positions) are carried too; if the text changed they are not
+      (they stay in the backup);
     - an ofld that is in the folder but no longer in the galley is kept
-      (tick it to drop it);
+      (or dropped, if you choose);
     - the config is merged key by key (by default it only adds the keys
       the folder lacks, and lists the ones that differ);
     - a file the merge changes is copied into `_export-backup/<date and
@@ -1516,7 +1558,8 @@
     boundary. The table of scores shows the numbers the merge leaves: they
     are what `scoreSettings` and `perScore` count, so append new ofld
     after the old ones. Ids end in the spel's position in the text, so text
-    added *before* an exported ofld shifts its ids: the table says so.
+    added *before* an exported ofld shifts its ids: the table says so, and
+    "keep the folder's scores" follows them.
   </script>
   <script id="7014" type="module">
     // THE MERGE with what is already in the data folder: pure functions,
@@ -1573,6 +1616,155 @@
       ? [...new Set(score.filter(isSpelItem).map((item) => ofldOfId(item.id)).filter((o) => o != null))] : []
     const inOrder = (names) => [...new Set(names)]
 
+    // ALIGNING the folder's spels of an ofld to the galley's, by their
+    // text, for an ofld whose text has changed (spels joined to the
+    // punctuation beside them, words changed or added) or whose ids
+    // have shifted (text added before it), so that the folder's scores
+    // can go on the new spels. The characters of the two lists (without
+    // spaces, upper case folded) are matched in order (a longest common
+    // subsequence). An old spel goes to the new spel that holds most of
+    // its matched characters, if that is at least half of its own and
+    // the old spels that go there hold at least half of the new one's:
+    // "alone" and "?" both go to "alone?". Old spels left over between
+    // two matched ones, and as many new ones between the same two, are
+    // taken to be the same words changed ("I", "we"), and go together.
+    // Records: [[id, spel], ...]. Returns null if the ofld is too long.
+    const textKey = (spel) => (spel?.string ?? "").replace(/\s+/g, "").toLowerCase()
+    // the records of an ofld, in text order (the folder may have been
+    // reordered by hand: the spels say where they stand, `index`)
+    const recordsOf = (entries, ofld) => {
+      const own = entries.filter(([, s]) => ofldOf(s) === ofld)
+      return own.every(([, s]) => typeof s.index === "number") ? [...own].sort((a, b) => a[1].index - b[1].index) : own
+    }
+    const alignSpels = (oldRecords, newRecords) => {
+      const flat = (records) => {
+        const text = [], owner = []
+        records.forEach(([, spel], i) => { for (const ch of textKey(spel)) { text.push(ch); owner.push(i) } })
+        return { text, owner }
+      }
+      const [A, B] = [flat(oldRecords), flat(newRecords)]
+      const [n, m] = [A.text.length, B.text.length]
+      if (n >= 65535 || m >= 65535 || n * m > 25e6) return null
+      const w = m + 1
+      const L = new Uint16Array((n + 1) * w)
+      for (let i = n - 1; i >= 0; i--)
+        for (let j = m - 1; j >= 0; j--)
+          L[i * w + j] = A.text[i] === B.text[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1])
+      const hits = oldRecords.map(() => new Map())  // per old spel: new spel -> matched characters
+      const into = newRecords.map(() => 0)           // per new spel: matched characters
+      for (let i = 0, j = 0; i < n && j < m;) {
+        if (A.text[i] === B.text[j]) {
+          const h = hits[A.owner[i]]
+          h.set(B.owner[j], (h.get(B.owner[j]) ?? 0) + 1)
+          into[B.owner[j]]++
+          i++; j++
+        } else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) i++
+        else j++
+      }
+      const oldLen = oldRecords.map(() => 0), newLen = newRecords.map(() => 0)
+      A.owner.forEach((o) => oldLen[o]++)
+      B.owner.forEach((o) => newLen[o]++)
+      const to = oldRecords.map((_, i) => {
+        let best = null, most = 0
+        for (const [j, count] of hits[i]) if (count > most) { best = j; most = count }
+        return best !== null && most * 2 >= oldLen[i] && into[best] * 2 >= newLen[best] ? best : null
+      })
+      // in order: a pair that goes back is left out
+      let top = -1
+      to.forEach((j, i) => { if (j === null) return; if (j < top) to[i] = null; else top = j })
+      // the words changed in place
+      const hit = new Set(to.filter((j) => j !== null))
+      const reworded = new Set()
+      let prevOld = -1, prevNew = -1
+      const between = (nextOld, nextNew) => {
+        const olds = [], news = []
+        for (let i = prevOld + 1; i < nextOld; i++) if (to[i] === null) olds.push(i)
+        for (let j = prevNew + 1; j < nextNew; j++) if (!hit.has(j)) news.push(j)
+        if (olds.length && olds.length === news.length) olds.forEach((i, k) => { to[i] = news[k]; reworded.add(oldRecords[i][0]) })
+      }
+      for (let i = 0; i < oldRecords.length; i++) {
+        if (to[i] === null) continue
+        between(i, to[i])
+        prevOld = i; prevNew = to[i]
+      }
+      between(oldRecords.length, newRecords.length)
+      const map = new Map()
+      oldRecords.forEach(([id], i) => { if (to[i] !== null) map.set(id, newRecords[to[i]][0]) })
+      const targets = new Set(map.values())
+      return {
+        map, reworded,
+        dropped: oldRecords.filter(([id]) => !map.has(id)).map(([, s]) => s.string),
+        fresh: newRecords.filter(([id]) => !targets.has(id)).map(([, s]) => s.string),
+        // the same text, spel for spel (the ids may differ)
+        identical: oldRecords.length === newRecords.length
+          && oldRecords.every(([id, s], i) => map.get(id) === newRecords[i][0] && textKey(s) === textKey(newRecords[i][1]))
+      }
+    }
+
+    // A score with its spels' ids mapped (old id -> new id): an item
+    // whose spel is gone is left out, and so is one whose spel was
+    // joined to another that the score already has; the time of an item
+    // left out goes to the item before it, so the rest of the score
+    // keeps its timing. Items that are not spels (a pause, a fade) and a
+    // generator are kept as they are.
+    const timeKey = (item) => typeof item.duration === "number" ? "duration" : typeof item.pause === "number" ? "pause" : null
+    const remapScore = (score, map) => {
+      if (!Array.isArray(score)) return { score, dropped: 0, merged: 0 }
+      const out = [], from = new Map()
+      let dropped = 0, merged = 0
+      for (const item of score) {
+        if (!isSpelItem(item)) { out.push(item && typeof item === "object" ? { ...item } : item); continue }
+        const id = map.get(item.id)
+        if (id !== undefined && (!from.has(id) || from.get(id) === item.id)) { from.set(id, item.id); out.push({ ...item, id }); continue }
+        if (id === undefined) dropped++; else merged++
+        const before = out[out.length - 1], key = timeKey(item)
+        if (before && typeof before === "object" && key && timeKey(before)) before[timeKey(before)] += item[key]
+      }
+      return { score: out, dropped, merged }
+    }
+
+    // What an ofld becomes when its text has changed and the folder's
+    // scores are to be kept: the notebook's spels (with the folder's hand
+    // edits to them if the text is the same, spel for spel), the
+    // notebook's paras and linear score, and the folder's scores on the
+    // new spels. { align, records, scores, fromFolder, droppedItems,
+    // mergedItems, unscored (the strings of the new spels no score plays),
+    // carried (spels with hand edits carried), onsets } or null (the
+    // ofld is not in both, or is too long to align).
+    const remapOfld = (nb, disk, plan, ofld) => {
+      const row = plan.oflds.find((r) => r.ofld === ofld)
+      if (!row?.align) return null
+      const { align } = row
+      const nbRecords = recordsOf(nb.spels, ofld)
+      const diskRecords = recordsOf(disk["spels.json"] ?? [], ofld)
+      let records = nbRecords, carried = 0
+      const raw = disk["spels-raw.json"] ? new Map(disk["spels-raw.json"]) : null
+      if (align.identical && raw) {
+        const skip = ["id", "index", "start", "end", "string", "implicit"]
+        records = nbRecords.map(([id, spel], k) => {
+          const [oldId, now] = diskRecords[k]
+          const was = raw.get(oldId)
+          const edits = was ? Object.keys(now).filter((key) => !skip.includes(key) && !sameData(now[key], was[key])) : []
+          if (!edits.length) return [id, spel]
+          carried++
+          return [id, { ...spel, ...Object.fromEntries(edits.map((key) => [key, now[key]])) }]
+        })
+      }
+      let scores = [], droppedItems = 0, mergedItems = 0
+      const fromFolder = row.disk.scores > 0
+      if (fromFolder) {
+        ;(disk["scores.json"] ?? []).forEach((score, i) => {
+          if (plan.diskScoreOwners[i] !== ofld) return
+          const r = remapScore(score, align.map)
+          scores.push(r.score); droppedItems += r.dropped; mergedItems += r.merged
+        })
+      } else scores = nb.scores.filter((score, i) => plan.nbScoreOwners[i] === ofld)
+      const played = new Set(scores.flatMap((score) => Array.isArray(score) ? score.filter(isSpelItem).map((item) => item.id) : []))
+      const unscored = nbRecords.filter(([id]) => !played.has(id)).map(([, spel]) => spel.string)
+      const onsets = Object.entries(disk["onsets.json"] ?? {}).filter(([id]) => align.map.has(id)).map(([id, v]) => [align.map.get(id), v])
+      return { align, records, scores, fromFolder, droppedItems, mergedItems, unscored, carried, onsets }
+    }
+
     // What there is, ofld by ofld, and what the export would do to it.
     // Returns { oflds: [row, ...], spanning: [...] }. A row: { ofld,
     // state, onDisk, inNotebook, edited, changed, notes }. `state`:
@@ -1601,7 +1793,9 @@
       const owned = (list) => ownersOf(list, ofldOfId).map((o) => o ?? first)
       const diskScoreOwners = owned(diskScores)
       const diskParaOwners = owned(diskParas)
-      const nbScoreOwners = owned(nb.scores)
+      // the notebook's own lists name the notebook's spels (an id may be in the folder too, as another ofld's)
+      const nbOfldOfId = (id) => nbSpels.has(id) ? ofldOf(nbSpels.get(id)) : null
+      const nbScoreOwners = ownersOf(nb.scores, nbOfldOfId).map((o) => o ?? first)
       const spanning = diskScores.map((score, i) => ({ i, oflds: ofldsOfScore(score, ofldOfId) })).filter((s) => s.oflds.length > 1)
       const names = inOrder([...galleyOflds, ...diskOflds, ...diskScoreOwners, ...diskParaOwners])
       const oflds = names.map((ofld) => {
@@ -1626,6 +1820,8 @@
           const diskHere = diskScores.filter((s, i) => diskScoreOwners[i] === ofld)
           if (!sameData(linearHere, diskHere)) notes.push(`${scoresOnDisk} score(s) in the folder, ${scoresInNotebook} in the notebook: replacing would discard the folder's`)
         }
+        // the folder's spels on the galley's, by their text
+        const align = inGalley && diskIds.length && nbIds.length ? alignSpels(recordsOf(diskEntries, ofld), recordsOf(nb.spels, ofld)) : null
         let state
         if (!inGalley) state = "orphan"
         else if (!onDisk) state = "new"
@@ -1633,7 +1829,11 @@
         else if (edited) state = "edited"
         else if (changed) state = "changed"
         else state = "same"
-        return { ofld, state, onDisk, inGalley,
+        // an ofld with scores in the folder whose spels have other ids now (text added, joined or
+        // changed) can keep them: "remap"
+        const idsKept = align && align.identical && [...align.map].every(([a, b]) => a === b)
+        const remap = align && { matched: align.map.size, of: diskIds.length, reworded: align.reworded.size, dropped: align.dropped.length, fresh: align.fresh.length, identical: align.identical }
+        return { ofld, state, onDisk, inGalley, align, remap, canRemap: !!align && scoresOnDisk > 0 && !idsKept,
           disk: { spels: diskIds.length, scores: scoresOnDisk, paras: diskParaOwners.filter((o) => o === ofld).length },
           notebook: { spels: nbIds.length, scores: scoresInNotebook, paras: nb.paras.filter((p) => ofldOf(nbSpels.get(p[0])) === ofld).length },
           edited, changed, notes }
@@ -1654,21 +1854,26 @@
     // the files the notebook makes; a file the notebook does not make is
     // not in the result). `take`: Set of ofld names taken from the
     // notebook; `drop`: Set of ofld names (only in the folder) to leave out.
-    const mergeExport = (nb, disk, take, drop = new Set()) => {
+    const mergeExport = (nb, disk, take, drop = new Set(), remap = new Set()) => {
       const plan = planExport(nb, disk)
       const nbSpels = new Map(nb.spels)
       const diskEntries = disk["spels.json"] ?? []
       const diskSpels = new Map(diskEntries)
       const ofldOfId = (id) => diskSpels.has(id) ? ofldOf(diskSpels.get(id)) : nbSpels.has(id) ? ofldOf(nbSpels.get(id)) : null
+      const nbOfldOfId = (id) => nbSpels.has(id) ? ofldOf(nbSpels.get(id)) : null
       const galleyOrder = inOrder(nb.spels.map(([, s]) => ofldOf(s)))
       const diskOrder = plan.oflds.filter((r) => r.onDisk).map((r) => r.ofld)
-      const common = { galleyOrder, diskOrder, take, drop }
+      // the oflds to remap: spels, paras and linear score from the
+      // notebook, the folder's scores on the new spels (`take` wins)
+      const remapped = new Map([...remap].filter((ofld) => !take.has(ofld)).map((ofld) => [ofld, remapOfld(nb, disk, plan, ofld)]).filter(([, r]) => r))
+      const fresh = new Set([...take, ...remapped.keys()])
+      const common = { galleyOrder, diskOrder, take: fresh, drop }
       // records: [[id, spel], ...]
       const ofRecords = (entries) => (ofld) => entries.filter(([, s]) => ofldOf(s) === ofld)
       // lists whose items are owned by `owners`
       const ofItems = (items, owners) => (ofld) => items.filter((item, i) => owners[i] === ofld)
       const out = {}
-      out["spels.json"] = mergeBlocks({ ...common, fromDisk: ofRecords(diskEntries), fromNotebook: ofRecords(nb.spels) })
+      out["spels.json"] = mergeBlocks({ ...common, fromDisk: ofRecords(diskEntries), fromNotebook: (ofld) => remapped.has(ofld) ? remapped.get(ofld).records : ofRecords(nb.spels)(ofld) })
       if (nb.withRaw) {
         const diskRaw = disk["spels-raw.json"] ?? []
         out["spels-raw.json"] = mergeBlocks({ ...common, fromDisk: ofRecords(diskRaw), fromNotebook: ofRecords(nb.spels) })
@@ -1676,31 +1881,43 @@
       // (an item before any that names a spel goes with the first ofld)
       const first = galleyOrder[0] ?? diskOrder[0]
       const owned = (list) => ownersOf(list, ofldOfId).map((o) => o ?? first)
-      out["paras.json"] = mergeBlocks({ ...common, fromDisk: ofItems(disk["paras.json"] ?? [], plan.diskParaOwners), fromNotebook: ofItems(nb.paras, owned(nb.paras)) })
-      out["scores.json"] = mergeBlocks({ ...common, fromDisk: ofItems(disk["scores.json"] ?? [], plan.diskScoreOwners), fromNotebook: ofItems(nb.scores, plan.nbScoreOwners) })
+      const ownedNb = (list) => ownersOf(list, nbOfldOfId).map((o) => o ?? first)
+      out["paras.json"] = mergeBlocks({ ...common, fromDisk: ofItems(disk["paras.json"] ?? [], plan.diskParaOwners), fromNotebook: ofItems(nb.paras, ownedNb(nb.paras)) })
+      out["scores.json"] = mergeBlocks({
+        ...common, take, // (a remapped ofld's scores come from `fromDisk`, as remapped)
+        fromDisk: (ofld) => remapped.has(ofld) ? remapped.get(ofld).scores : ofItems(disk["scores.json"] ?? [], plan.diskScoreOwners)(ofld),
+        fromNotebook: ofItems(nb.scores, plan.nbScoreOwners)
+      })
       const diskLinear = disk["scores-timeToRead.json"] ?? []
-      out["scores-timeToRead.json"] = mergeBlocks({ ...common, fromDisk: ofItems(diskLinear, owned(diskLinear)), fromNotebook: ofItems(nb.linear, owned(nb.linear)) })
+      out["scores-timeToRead.json"] = mergeBlocks({ ...common, fromDisk: ofItems(diskLinear, owned(diskLinear)), fromNotebook: ofItems(nb.linear, ownedNb(nb.linear)) })
       if (nb.onsets || disk["onsets.json"]) {
         const toEntries = (o) => Object.entries(o ?? {})
-        const ofOnsets = (entries) => (ofld) => entries.filter(([id]) => ofldOfId(id) === ofld)
-        out["onsets.json"] = Object.fromEntries(mergeBlocks({ ...common, fromDisk: ofOnsets(toEntries(disk["onsets.json"])), fromNotebook: ofOnsets(toEntries(nb.onsets)) }))
+        const ofOnsets = (entries, ofldOfKey) => (ofld) => entries.filter(([id]) => ofldOfKey(id) === ofld)
+        out["onsets.json"] = Object.fromEntries(mergeBlocks({
+          ...common,
+          fromDisk: ofOnsets(toEntries(disk["onsets.json"]), ofldOfId),
+          fromNotebook: (ofld) => remapped.has(ofld) && !nb.onsets ? remapped.get(ofld).onsets : ofOnsets(toEntries(nb.onsets), nbOfldOfId)(ofld)
+        }))
       }
       return out
     }
 
     // The scores a merge leaves, in order, for the table that shows them:
-    // [{ number, ofld, items, origin }], origin "folder" or "notebook".
-    const scoreTable = (nb, disk, take, drop = new Set()) => {
+    // [{ number, ofld, items, origin, generator }], origin "folder",
+    // "notebook" or "remapped" (the folder's, on the new spels).
+    const scoreTable = (nb, disk, take, drop = new Set(), remap = new Set()) => {
       const plan = planExport(nb, disk)
       const galleyOrder = inOrder(nb.spels.map(([, s]) => ofldOf(s)))
       const diskOrder = plan.oflds.filter((r) => r.onDisk).map((r) => r.ofld)
       const diskScores = disk["scores.json"] ?? []
       const rows = []
       inOrder([...galleyOrder, ...diskOrder]).filter((ofld) => !drop.has(ofld)).forEach((ofld) => {
+        const remapped = remap.has(ofld) && !take.has(ofld) ? remapOfld(nb, disk, plan, ofld) : null
         const fromNotebook = take.has(ofld)
-        const [list, owners] = fromNotebook ? [nb.scores, plan.nbScoreOwners] : [diskScores, plan.diskScoreOwners]
+        const [list, owners] = remapped ? [remapped.scores, remapped.scores.map(() => ofld)]
+          : fromNotebook ? [nb.scores, plan.nbScoreOwners] : [diskScores, plan.diskScoreOwners]
         list.forEach((score, i) => {
-          if (owners[i] === ofld) rows.push({ ofld, items: Array.isArray(score) ? score.length : 0, origin: fromNotebook ? "notebook" : "folder", generator: !Array.isArray(score) })
+          if (owners[i] === ofld) rows.push({ ofld, items: Array.isArray(score) ? score.length : 0, origin: remapped ? (remapped.fromFolder ? "remapped" : "notebook") : fromNotebook ? "notebook" : "folder", generator: !Array.isArray(score) })
         })
       })
       return rows.map((row, i) => ({ number: i, ...row }))
@@ -1741,8 +1958,9 @@
     // done to an earlier one. Saving MERGES with the folder (see the
     // merge cell above): an ofld that is not in the folder yet is
     // exported; an ofld that is there is left as it is (its spels, paras
-    // and scores, with any hand edits) unless you tick it to be
-    // replaced. Before anything is written, each file it replaces is
+    // and scores, with any hand edits) unless you choose to replace it,
+    // or, when its text has changed, to keep its scores on the new spels
+    // ("remap"). Before anything is written, each file it replaces is
     // copied into _export-backup/<date and time>/ in the folder.
     //
     // The config to export is `config` above, with scoreSettings built
@@ -1888,6 +2106,7 @@
       const configChoice = html`<select><option value="add">add the keys the folder lacks</option><option value="keep">keep the folder's</option><option value="replace">replace it</option></select>`
       const fileTable = html`<table></table>`
       const scoreTable_ = html`<div></div>`
+      const remapNote = html`<div></div>`
       const writeButton = html`<button disabled>Write the checked files</button>`
       const choose = html`<button>${canSave ? "Save to the data folder…" : "Saving to a folder is not supported by this browser: use the downloads"}</button>`
       choose.disabled = !canSave
@@ -1905,21 +2124,26 @@
       const meaning = (row) => {
         const bits = []
         if (row.state === "new") bits.push("not in the folder: it will be exported")
-        else if (row.state === "orphan") bits.push("in the folder, not in the galley: kept (tick to drop it)")
-        else if (row.state === "same") bits.push("as exported: nothing to do (tick to replace its paras and scores by the notebook's)")
+        else if (row.state === "orphan") bits.push("in the folder, not in the galley: kept (or drop it)")
+        else if (row.state === "same") bits.push("as exported: nothing to do (or replace its paras and scores by the notebook's)")
         else {
           if (row.edited) bits.push(`${row.edited} spel(s) edited by hand`)
           if (row.changed) bits.push(`${row.changed} spel(s) differ from what was exported`)
-          bits.push("left as it is (tick to replace it by the notebook's)")
+          bits.push("left as it is (or replace it by the notebook's)")
+          if (row.canRemap) {
+            const r = row.remap
+            bits.push(r.identical ? `"remap": the text is the same, the ids have shifted: the folder's ${row.disk.scores} score(s) follow them`
+              : `"remap": the folder's ${row.disk.scores} score(s) on the new text: ${r.matched} of ${r.of} old spels found${r.reworded ? `, ${r.reworded} reworded` : ""}${r.dropped ? `, ${r.dropped} gone` : ""}${r.fresh ? `, ${r.fresh} new` : ""}`)
+          }
         }
         return [...bits, ...row.notes].join("; ")
       }
 
-      // the merged text of every file, for the ofld that are ticked
+      // the merged text of every file, for what is chosen for each ofld
       const merge = () => {
-        const take = new Set(ofldBoxes.filter(({ state, box }) => box.checked && state !== "orphan").map(({ ofld }) => ofld))
-        const drop = new Set(ofldBoxes.filter(({ state, box }) => box.checked && state === "orphan").map(({ ofld }) => ofld))
-        const merged = mergeExport(nbData, disk, take, drop)
+        const chosen = (value) => new Set(ofldBoxes.filter(({ box }) => box.value === value).map(({ ofld }) => ofld))
+        const [take, drop, remap] = [chosen("take"), chosen("drop"), chosen("remap")]
+        const merged = mergeExport(nbData, disk, take, drop, remap)
         const count = merged["scores.json"].length
         const out = {}
         for (const name of names) {
@@ -1928,12 +2152,29 @@
           else out[name] = toLines(merged[name])
         }
         // a file the notebook does not make this time (onsets.json) that the folder has: left alone
-        return { take, drop, out, count }
+        return { take, drop, remap, out, count }
       }
 
+      // what a remap does to an ofld, in words
+      const remapReport = (remap) => [...remap].map((ofld) => {
+        const r = remapOfld(nbData, disk, plan, ofld)
+        const row = plan.oflds.find((x) => x.ofld === ofld)
+        if (!r) return null
+        const bits = [`${ofld}: ${r.scores.length} score(s) ${r.fromFolder ? "kept, on the new spels" : "(the folder has none: the notebook's)"}`]
+        if (r.droppedItems) bits.push(`${r.droppedItems} item(s) left out because their spel is gone (their time goes to the item before)`)
+        if (r.mergedItems) bits.push(`${r.mergedItems} item(s) joined into the one of the spel they were joined to`)
+        if (r.align.reworded.size) bits.push(`${r.align.reworded.size} reworded spel(s) keep their place and time`)
+        if (r.carried) bits.push(`${r.carried} spel(s) keep the hand edits of the folder`)
+        else if (row.edited && !r.align.identical) bits.push(`the ${row.edited} hand-edited spel(s) of the folder are NOT carried (the text changed; they stay in the backup)`)
+        if (r.unscored.length) bits.push(`${r.unscored.length} spel(s) of the new text are in no score, so are never shown: ${r.unscored.slice(0, 12).join(" ")}${r.unscored.length > 12 ? " ..." : ""}`)
+        return bits.join("; ")
+      }).filter(Boolean)
+
       const refresh = () => {
-        const { take, drop, out, count } = merge()
-        for (const r of fileRows) wanted.set(r.name, r.box.checked)
+        const { take, drop, remap, out, count } = merge()
+        remapNote.replaceChildren(...remapReport(remap).map((text) => { const p = document.createElement("p"); p.style.cssText = "margin:0.2em 0;color:gray"; p.textContent = text; return p }))
+        // (an identical file is unticked whatever you meant: only what you chose is kept)
+        for (const r of fileRows) if (r.state !== "identical") wanted.set(r.name, r.box.checked)
         fileRows = names.map((name) => {
           const old = diskTexts[name] ?? null
           // identical in content is identical (a hand-formatted file is not rewritten for its layout)
@@ -1954,11 +2195,11 @@
         })
         fileTable.replaceChildren(...fileRows.map(({ row }) => row))
         // the scores a save leaves: their numbers are what scoreSettings and perScore count
-        const rows = scoreTable(nbData, disk, take, drop)
+        const rows = scoreTable(nbData, disk, take, drop, remap)
         const list = html`<table></table>`
         list.append(...rows.map((r) => {
           const tr = document.createElement("tr")
-          tr.append(cell(String(r.number)), cell(r.ofld), cell(r.generator ? "a generator" : `${r.items} items`), cell(r.origin === "folder" ? "the folder's (kept)" : "the notebook's"))
+          tr.append(cell(String(r.number)), cell(r.ofld), cell(r.generator ? "a generator" : `${r.items} items`), cell(r.origin === "folder" ? "the folder's (kept)" : r.origin === "remapped" ? "the folder's, on the new spels" : "the notebook's"))
           return tr
         }))
         scoreTable_.replaceChildren(html`<p style="margin-bottom:0">The scores after the merge, by number (scoreSettings and perScore count them from 0):</p>`, list)
@@ -1977,9 +2218,12 @@
           }
           plan = planExport(nbData, disk)
           ofldBoxes = plan.oflds.map((row) => {
-            const box = document.createElement("input")
-            box.type = "checkbox"
-            box.checked = row.state === "new"
+            const box = document.createElement("select")
+            const choices = row.state === "new" ? [["take", "export it"], ["keep", "leave it out"]]
+              : row.state === "orphan" ? [["keep", "keep it"], ["drop", "drop it"]]
+              : [["keep", "leave the folder's"], ["take", "replace by the notebook's"], ...(row.canRemap ? [["remap", "new text, keep the folder's scores"]] : [])]
+            box.replaceChildren(...choices.map(([value, text]) => Object.assign(document.createElement("option"), { value, textContent: text })))
+            box.value = row.state === "new" ? "take" : "keep"
             box.onchange = refresh
             const note = cell(meaning(row))
             note.style.color = row.state === "new" ? "green" : row.state === "same" ? "gray" : "darkorange"
@@ -1989,7 +2233,7 @@
             return { ofld: row.ofld, state: row.state, box }
           })
           const head = document.createElement("tr")
-          head.append(...["take / replace / drop", "ofld", "state", "in the galley", "in the folder", ""].map((t) => { const th = document.createElement("th"); th.textContent = t; th.style.textAlign = "left"; return th }))
+          head.append(...["what to do", "ofld", "state", "in the galley", "in the folder", ""].map((t) => { const th = document.createElement("th"); th.textContent = t; th.style.textAlign = "left"; return th }))
           ofldTable.replaceChildren(head, ...plan.oflds.map((row) => row.tr))
           configChoice.onchange = refresh
           const changes = configChanges(JSON.parse(JSON.stringify(configFor(exportedScores.length))), disk["config.json"])
@@ -2043,7 +2287,7 @@
       choose.onclick = () => check(true)
       writeButton.onclick = write
       return html`<div>${choose}${writeButton}${status}
-        <p style="margin-bottom:0">Ofld: tick the ones to take from the notebook (new ones are ticked; ticking one that is in the folder replaces its spels, paras and scores):</p>${ofldTable}
+        <p style="margin-bottom:0">Ofld: what to do with each (a new one is exported; one in the folder is left as it is; "replace" takes the notebook's spels, paras and scores; "new text, keep the folder's scores" takes the notebook's spels and paras and puts the folder's scores on the new spels):</p>${ofldTable}${remapNote}
         <p style="margin-bottom:0">The config: ${configChoice}${configNote}</p>
         <p style="margin-bottom:0">Files:</p>${fileTable}${scoreTable_}</div>`
     }
@@ -2082,7 +2326,7 @@
       type CSS from them; the player calls the same function.
     - `play`: read by the engine while it plays the piece (`durationScale`,
       the fading settings, `charFades`, the `...Ms` gaps and times,
-      `startPara`, `cycleScores`, `scoreSettings`, ...). Set them here to keep
+      `startField`, `scoreSettings`, ...). Set them here to keep
       them with the piece; the export carries them to the player.
     - `page`: applied by the page's CSS: the fade times `fadeMs`, `fadeInMs`
       and `fadeOutMs`. (`fieldFadeMs`, the fade of the whole field, is a
@@ -2096,9 +2340,11 @@
     "Configuration".
 
     **Names:** units are in the key (`...Ms` milliseconds, `...Vw` vw). The
-    old names `startingPoint` (now `startPara`), `slower` (`durationScale`)
-    and `spelFadeMs` / `charFadeMs` (`fadeMs`) still work. `numParas` and
-    `scoredPauseMs` did nothing and are retired.
+    old names `slower` (`durationScale`) and `spelFadeMs` / `charFadeMs`
+    (`fadeMs`) still work. `numParas` and `scoredPauseMs` did nothing, and
+    `startPara` / `startingPoint` (a paragraph: see `startField`) and
+    `cycleScores` (a cycle always plays every score) are gone:
+    `createConfig` warns about them.
 
     **Paratextual elements**
 
@@ -2144,7 +2390,7 @@
       time).
     - **Fading.** `fadeOut` chooses what fades the spels:
       - `"window"`: each spel fades `fadeWords` spels after it (a moving
-        window; `paraFadeWords` gives one value per paragraph).
+        window; `paraFadeWords` gives one value per score).
       - `"scored"`: the engine never fades; the scores do (they toggle spels
         on and off).
       - `"score"`: a score's spels fade after its last item and its gap
@@ -2168,10 +2414,12 @@
     - **Characters.** With `charFades`, each spel is revealed one character at
       a time, `charIntervalMs` apart (the engine's `splitIntoChars` prepares
       the field).
-    - **Several scores for one poem.** `cycleScores: true` plays every score
-      in order in a single cycle. `scoreSettings[n]` then sets, for score `n`:
-      `durationScale`, the gaps (`interScoreMs`, `interParaMs`,
-      `interFieldMs`, `interCycleMs`, `clearPauseMs`), the fading settings
+    - **Several scores for one poem.** A cycle plays every score in
+      `scores.json`, in order, whatever the paras (a score belongs to the ofld
+      of its first spel, and may use any spel of the piece).
+      `scoreSettings[n]` sets, for score `n`: `durationScale`, the gaps
+      (`interScoreMs`, `interParaMs`, `interFieldMs`, `interCycleMs`,
+      `clearPauseMs`), the fading settings
       above, `effect` (the class toggled: `"visible"` by default, or another
       such as `"glow"`, which the page's CSS defines: see `.glow` above) and
       `shuffle` (play the items in a new random order each time). See
@@ -2181,18 +2429,27 @@
       export builds the `scoreSettings` array from it (`expandScoreSettings`).
     - **Cycle.** `interCycleMs` is the gap before the first score and at the
       end of each cycle, after the last score's own gap; `creditsPauseMs`
-      shows the element `#byline` at the end of each cycle. `bindKeys(config)`
-      adds keys to pause (space) and skip (right arrow).
+      shows the element `#byline` at the end of each cycle. `startField`
+      says where a cycle starts: `0` (the default) at the first score, `n`
+      at the first score in the `n`-th ofld (from 0), or an ofld's name
+      (`"ofld3"`). The scores before it are skipped, in every cycle: for
+      debugging, to go straight to the ofld you are working on.
+      `bindKeys(config)` adds keys to pause (space) and skip (right
+      arrow).
     - **Gaps between units.** The gap after a score is `interScoreMs`, unless
       the score ends a unit that has a gap of its own, which replaces it:
-      `interParaMs` after a score that ends a para (`cycleScores` off, so
-      score *i* plays para *i*), `interFieldMs` after one that ends a field
-      (the next para starts in another `ofld`; the field outranks the para;
-      the last paragraph of a cycle also ends its field). A score's own
-      `scoreSettings` entry comes first, then the config's. So the scores do
-      not carry the pause for the end of a para or field (the whitespace after
-      its last spel): the gaps do. A spel outside every para is in its ofld's
-      implicit para, so a poem of one line to the ofld needs no `para` markup.
+      `interFieldMs` after a score that ends a field (the score played next,
+      the first of the next cycle after the last, is in another `ofld`; a
+      score's ofld is that of the first spel it names, and a generated score,
+      or spels without a recorded `ofld`, never end a field), and, if the
+      config has an `interParaMs` (it has no default), that after a score
+      whose last spel ends a para (the field outranks the para). A para is an
+      optional unit: a score is not tied to one, and without `interParaMs` it
+      makes no gap. A score's own `scoreSettings` entry comes first, then the
+      config's. So the scores do not carry the pause for the end of a para or
+      field (the whitespace after its last spel): the gaps do. A spel outside
+      every para is in its ofld's implicit para, so a poem of one line to the
+      ofld needs no `para` markup.
   </script>
   <script id="5882" type="text/markdown">
     ### Markup

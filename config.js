@@ -28,15 +28,12 @@ const configSchema = {
     default: true, scope: "play",
     doc: "false stops play() (handy while debugging)",
   },
-  startPara: {
+  startField: {
     default: 0, scope: "play",
-    doc: "paragraph where each cycle starts (0; higher while "
-      + "debugging)",
-  },
-  cycleScores: {
-    default: false, scope: "play",
-    doc: "true: one cycle plays every score in order; false: one "
-      + "score per paragraph",
+    doc: "the field (ofld) where each cycle starts, skipping the "
+      + "scores before it: 0, the first score (all are played); "
+      + "n, the first score in the n-th ofld (from 0); or an "
+      + "ofld's name (\"ofld3\"). For debugging",
   },
   scoreSettings: {
     default: undefined, scope: "play",
@@ -99,8 +96,9 @@ const configSchema = {
   },
   paraFadeWords: {
     default: undefined, scope: "play",
-    doc: "array, one fadeWords value per paragraph (overrides "
-      + "fadeWords)",
+    doc: "array, one fadeWords value per score, by score number "
+      + "(overrides fadeWords; the name dates from when a score "
+      + "was a paragraph)",
   },
   charFades: {
     default: true, scope: "play",
@@ -120,24 +118,24 @@ const configSchema = {
   },
   interScoreMs: {
     default: 3000, scope: "play",
-    doc: "gap after each score (interParaMs / interFieldMs "
-      + "replace it when the score ends a paragraph / field). "
+    doc: "gap after each score (interFieldMs / interParaMs "
+      + "replace it when the score ends a field / paragraph). "
       + "Overridable per score",
   },
   interFieldMs: {
     default: 3000, scope: "play",
     doc: "gap after a score that ends a field (ofld), in place "
-      + "of interScoreMs; needs spels recorded with their ofld. "
-      + "With cycleScores: after a score whose next score is in "
-      + "another ofld. "
-      + "A config without it (legacy) uses interScoreMs. "
-      + "Overridable per score",
+      + "of interScoreMs: the score played next is in another "
+      + "ofld (a generated score, or spels recorded without their "
+      + "ofld, never end one). A config without it (legacy) uses "
+      + "interScoreMs. Overridable per score",
   },
   interParaMs: {
-    default: 1000, scope: "play",
-    doc: "gap after a score that ends a paragraph (cycleScores "
-      + "off), in place of interScoreMs; the end of a field "
-      + "outranks it. Overridable per score",
+    default: undefined, scope: "play",
+    doc: "gap after a score whose last spel ends a paragraph "
+      + "(paras.json), in place of interScoreMs; the end of a "
+      + "field outranks it. Paragraphs are an optional unit: "
+      + "without this, they make no gap. Overridable per score",
   },
   interCycleMs: {
     default: 3000, scope: "play",
@@ -231,11 +229,13 @@ const configSchema = {
 // Move to the new names when you next touch a project's config; the
 // old ones will keep working through 1.x.
 const configAliases = {
-  startingPoint: "startPara",
   slower: "durationScale", // (also inside each scoreSettings entry)
 };
 // Keys that did nothing: still accepted, but warned about, and dropped.
 const configRetired = {
+  startPara: "chose a paragraph, and play() never used it to choose a score; startField (an ofld) is where a cycle starts, skipping the scores before it",
+  startingPoint: "was the old name of startPara; startField (an ofld) is where a cycle starts",
+  cycleScores: "is gone: a cycle always plays every score in order",
   numParas: "was never read by the engine (the number of paragraphs is paras.length)",
   scoredPauseMs: "was never read by the engine",
 };
@@ -378,10 +378,7 @@ const defaultConfig = {
   // set by the pages, not by the engine: the weight of the type the
   // spels are measured and shown in
   fontWeight: 400,
-  // listed because the engine reads them. (No startPara here: a
-  // project that sets the old startingPoint on top of this would lose
-  // to it; play() falls back to 0 itself.)
-  cycleScores: false,
+  // listed because the engine reads it
   PRODUCTION: false
 };
 export { createConfig, expandScoreSettings, normalizeConfig, fadeTimes, measuredWith, checkMeasuredWith, configSchema, configAliases, defaults, defaultConfig };

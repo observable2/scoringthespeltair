@@ -29,6 +29,69 @@ When it is generic:
    renumbers cell ids when it saves, and lists every shared cell whose
    code differs, and any notebook behind the template.
 
+## 1.8.0 (engine 0.20.0)
+
+- **`startField` replaces `startPara`; `cycleScores` is gone.** A cycle is
+  once through the scores; a score is tied to an ofld (that of its first
+  spel), not to a paragraph. `startField` is the ofld a cycle starts at
+  (`0`, the first score; `n`, the first score of the n-th ofld; `"ofld3"`),
+  skipping the scores before it, for debugging. `interParaMs` stays, with no
+  default (a para is an optional unit): it is the gap after a score whose
+  last spel ends a para, and a field outranks it. The config cell's
+  comments, the documentation cell and the one comment in the scores cell
+  say so. Nothing else in the notebook's code changes. `config.json`, written
+  by the export, has `startField` and no `cycleScores`; `createConfig` warns
+  about `startPara`, `startingPoint` and `cycleScores` and drops them.
+  Moving a project over: take those three out of its config. A project that
+  played one score per paragraph and relied on `interParaMs`'s old default of
+  1000 now sets `interParaMs: 1000` itself. Each notebook keeps the CDN
+  engine it had until it is moved to 0.20.0, and its playback preview needs
+  that engine.
+
+## 1.7.0 (engine 0.18.0)
+
+- **Export: keep the folder's scores when an ofld's text has changed.**
+  Each ofld in the folder now has a choice (a menu, in place of the
+  tick box): leave the folder's, replace by the notebook's, or, when the
+  ofld has scores in the folder and its spels no longer have the same ids
+  (text joined to its punctuation, reworded, added, or added before it),
+  **new text, keep the folder's scores** ("remap"). A remapped ofld takes
+  its spels, paras and linear score from the notebook, and the folder's
+  scores (hand edits and all) are put on the new spels:
+  - `alignSpels` matches the characters of the old and new spels of the
+    ofld in order, so each old spel goes to the new spel that holds its
+    text (`alone`, `?` go to `alone?`); old spels left over between two
+    matched ones, and as many new ones between the same two, are taken
+    as the same words reworded (`I` to `we`) and keep their place and time;
+  - `remapScore` maps the ids of a score; an item whose spel is gone, or
+    that was joined to a spel the score already has, is left out and its
+    time goes to the item before it, so the rest keeps its timing; pauses,
+    fades and generators are kept;
+  - if the text is the same and only the ids shifted, the folder's hand
+    edits to the spels (against `spels-raw.json`) are carried to the new
+    records; if the text changed they are not (they stay in the backup);
+  - the table says what was found, and lists the spels of the new text
+    that no score plays (they would never show: add them by hand).
+  New in the merge cell: `alignSpels`, `remapScore`, `remapOfld`;
+  `mergeExport` and `scoreTable` take a set of ofld to remap.
+- **Fixes.** The notebook's own score and para lists now take their ofld
+  from the notebook's spels (an id the folder has in another ofld, which
+  shifted ids can produce, misfiled them). A file that was "identical"
+  stayed unticked after a choice changed it: it is ticked now.
+- uchaf, with its own Export cell, does not have this.
+
+## 1.6.1 (engine 0.18.0)
+
+- **The rule between ofld's no longer cuts across a taller clmn.** A
+  clmn lifted to the top of its ofld leaves the flow, so an ofld was only
+  as tall as the clmn that stayed, and the rule that ends it (and the
+  next ofld) sat across a taller lifted clmn (seen in the spanned galley
+  of luzhai: the rule above the last line of the right clmn). `addSpansTo`
+  now puts a display-only `<div class="ofld-gap">` before such a rule,
+  as tall as the overhang. The gaps, like the rules, are left out when
+  the spels are measured, so `spels.json` is unchanged. In `addSpansTo`
+  and `inHost`; synced to every `scoring-*.html`, `uchaf` included.
+
 ## 1.6.0 (engine 0.18.0)
 
 - **Export merges with the data folder, ofld by ofld.** *Save to the data

@@ -1,7 +1,6 @@
 {
 "running":true,
-"startPara":0,
-"cycleScores":false,
+"startField":0,
 "fadeWords":5,
 "charFades":true,
 "charIntervalMs":80,

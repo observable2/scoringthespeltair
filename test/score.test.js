@@ -88,7 +88,7 @@ test("a score item's `pause` (the former name) is read as its duration", () => {
 });
 
 test("resolveFade: fadeOut and fadeStyle, the score's first; without fadeOut it is read from fadeWords as before", async () => {
-  const { resolveFade, endsOfld } = await import("../score.js");
+  const { resolveFade } = await import("../score.js");
   assert.deepEqual(resolveFade({ fadeOut: "ofld" }), { out: "ofld", style: "together", legacy: false });
   assert.deepEqual(resolveFade({ fadeOut: "ofld", fadeStyle: "sequence" }, { fadeOut: "score", fadeStyle: "together" }), { out: "score", style: "together", legacy: false });
   assert.deepEqual(resolveFade({ fadeWords: 5 }), { out: "window", style: "together", legacy: true });
@@ -96,10 +96,6 @@ test("resolveFade: fadeOut and fadeStyle, the score's first; without fadeOut it 
   assert.equal(resolveFade({ fadeWords: -1 }).out, "scored");
   // a config with no fadeWords at all fades nothing, as before
   assert.equal(resolveFade({}).out, "window");
-  const spels = new Map([["a", { ofld: 0 }], ["b", { ofld: 0 }], ["c", { ofld: 1 }], ["x", {}]]);
-  const paras = [["a"], ["b"], ["c"]];
-  assert.deepEqual([0, 1, 2].map((n) => endsOfld(n, { paras, spels })), [false, true, true]);
-  assert.equal(endsOfld(0, { paras: [["x"], ["x"]], spels }), true, "spels without an ofld: every score ends one");
 });
 
 test("fadeOptions: the score's settings first, then the config, then the defaults", async () => {
@@ -107,4 +103,29 @@ test("fadeOptions: the score's settings first, then the config, then the default
   assert.deepEqual(fadeOptions({}), { order: "shown", staggerMs: undefined, holdMs: 0, overlapMs: undefined, reveal: "sequence" });
   assert.deepEqual(fadeOptions({ fadeOrder: "reverse", holdMs: 100, overlapMs: 0 }, { holdMs: 5, revealStyle: "together", fadeStaggerMs: 30 }),
     { order: "reverse", staggerMs: 30, holdMs: 5, overlapMs: 0, reveal: "together" });
+});
+
+test("playOrder: the scores from the first score of startField to the last; the ones before it are skipped", async () => {
+  const { playOrder } = await import("../score.js");
+  const spels = new Map([["a", { ofld: "ofld1" }], ["b", { ofld: "ofld1" }], ["c", { ofld: "ofld2" }], ["d", { ofld: "ofld10" }], ["x", {}]]);
+  const sc = (id) => [{ id, duration: 1 }];
+  // a generator first, then two scores of ofld1, one of ofld2, two of ofld10
+  const scores = ["gen", sc("a"), sc("b"), sc("c"), sc("d"), sc("d")];
+  const warns = [];
+  const order = (startField) => playOrder({ scores, spels, startField, warn: (m) => warns.push(m) });
+  assert.deepEqual(order(0), [0, 1, 2, 3, 4, 5], "the default: the first score, even a generator");
+  assert.deepEqual(order(undefined), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(order(1), [3, 4, 5], "the second ofld (counted from 0, in the order of the scores)");
+  assert.deepEqual(order(2), [4, 5]);
+  assert.deepEqual(order("ofld2"), [3, 4, 5], "by name");
+  assert.deepEqual(order("ofld1"), [1, 2, 3, 4, 5], "the first score of an ofld, past the generator");
+  assert.deepEqual(warns, []);
+  assert.deepEqual(order(3), [0, 1, 2, 3, 4, 5], "no fourth ofld: the first score");
+  assert.deepEqual(order("ofld7"), [0, 1, 2, 3, 4, 5]);
+  assert.equal(warns.length, 2);
+  assert.match(warns[0], /startField 3 is not an ofld of the scores \(ofld1, ofld2, ofld10\)/);
+  assert.deepEqual(playOrder({ scores: [sc("x"), sc("x")], spels, startField: 1, warn: (m) => warns.push(m) }), [0, 1], "spels with no ofld");
+  assert.match(warns[2], /none of the spels has an ofld/);
+  assert.deepEqual(playOrder({ scores: [], spels, startField: 1 }), []);
+  assert.deepEqual(playOrder({ scores: [sc("a")], spels, startField: 0 }), [0]);
 });

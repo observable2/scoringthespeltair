@@ -1,7 +1,7 @@
 import { sleep, msToTime } from "./timing.js";
 import { createDevLog } from "./dev.js";
 import { toggleSpel, hideSpel } from "./display.js";
-import { durationOf, sumDurations, fadeDelay, readingTimes, resolveScore, resolveFade, fadeOptions, endsOfld, scoreEndsField, scoreGap, cycleGap } from "./score.js";
+import { durationOf, sumDurations, fadeDelay, readingTimes, resolveScore, resolveFade, fadeOptions, playOrder, scoreEndsField, scoreGap, cycleGap } from "./score.js";
 import { shuffle } from "./math.js";
 import { defaults, fadeTimes } from "./config.js";
 // options.generators: { name: (context, ...args) => score }, for scores
@@ -10,10 +10,9 @@ import { defaults, fadeTimes } from "./config.js";
 async function play(config, fieldElem, spels, paras, scores, options = {}) {
   const generators = options.generators ?? {};
   // `config` is read live (a page can set config.running = false to
-  // stop the piece), so it is not copied. startingPoint is accepted for
-  // startPara, and a config that did not come from createConfig plays
-  // as it always did (missing keys take no new defaults).
-  const startPara = config.startPara ?? config.startingPoint ?? 0;
+  // stop the piece), so it is not copied. A config that did not come
+  // from createConfig plays as it always did (missing keys take no new
+  // defaults).
   // slower is the legacy name of durationScale (the legacy
   // defaultConfig has it)
   const durationScale = config.durationScale ?? config.slower ?? defaults.durationScale;
@@ -22,6 +21,10 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
   // defaultConfig) keeps the 500 it always had; createConfig: 1300.
   const clearPauseMs = config.clearPauseMs ?? 500;
   const devLog = createDevLog(config);
+  // a cycle plays the scores in order, from the first score of
+  // config.startField on (0: all of them; README, "Where a cycle
+  // starts")
+  const order = playOrder({ scores, spels, startField: config.startField ?? 0, warn: (m) => console.warn(m) });
   // sleep that also honours the live flags config.paused (hold here)
   // and config.skip (cut this wait short), once they exist in the
   // config (see bindKeys in controls.js); without them, a plain sleep
@@ -52,12 +55,7 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
     lastSettings = {},
     loopCount = 0,
     loopMsg,
-    // with cycleScores a pass plays every score in turn: one
-    // "paragraph" to the cycle
-    numParas = config.cycleScores ? 1 : paras.length,
-    paraNum = startPara,
     score,
-    scoreNum = 0,
     yieldMsg,
     // currently unused variables
     scoreName,
@@ -71,15 +69,18 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
   }
   await sleep(config.interCycleMs); // pause before starting
  while (config.running) { // stopped with false in config
-    // fadeWords per paragraph, if config.paraFadeWords is given
-    if (config.paraFadeWords) fadeWords = config.paraFadeWords[paraNum] ?? config.fadeWords;
-    if (paraNum == startPara) cycStart = Date.now();
+    cycStart = Date.now();
     // looping forever ...
     loopMsg = `loop: ${loopCount++}`;
-    // one score per pass, or (cycleScores) every score, in order
-    const passScores = config.cycleScores ? scores.map((_, i) => i) : [scoreNum];
-    for (const sNum of passScores) {
+    // one cycle: the scores in order
+    for (let k = 0; k < order.length; k++) {
+    const sNum = order[k];
     if (!config.running) break;
+    // fadeWords per score, if config.paraFadeWords is given
+    if (config.paraFadeWords) fadeWords = config.paraFadeWords[sNum] ?? config.fadeWords;
+    // the score played next (the cycle's first, after the last): the
+    // gap and the ofld's fade-out ask whether it is in another ofld
+    const next = order[(k + 1) % order.length];
     // what fades the spels out, and how (the config's or this score's
     // fadeOut and fadeStyle; see resolveFade)
     const fade = resolveFade(config, config.scoreSettings?.[sNum] ?? {});
@@ -99,7 +100,7 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
     const settings = config.scoreSettings?.[sNum] ?? {};
     const scale = settings.durationScale ?? settings.slower ?? durationScale;
     // the gap after this score (the unit it ends may have its own)
-    const interScoreMs = scoreGap(sNum, { config, settings, paras, spels, scores });
+    const interScoreMs = scoreGap(sNum, { config, settings, paras, spels, scores, next });
     lastSettings = settings;
     // a score's own fadeMs / fadeInMs / fadeOutMs: CSS transition times
     // of its spels, in and out (pages use --fade-in / --fade-out, see
@@ -115,8 +116,7 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
         }
     }
     const toggleOpts = { effect: settings.effect, durationScale: settings.durationScale ?? settings.slower };
-    // TODO: scores are not tied to paragraphs (scoreNum starts at 0)
-    devLog(sNum, paraNum);
+    devLog(sNum);
     // a score is an array of items, or the name of one of
     // options.generators (made anew every time)
     score = resolveScore(scores[sNum], { spels, paras, scores, config, scoreNum: sNum }, generators);
@@ -157,7 +157,7 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
         if (str !== undefined) str = str.string;
       }
       yieldMsg =
-        loopMsg + `, score: ${sNum}, item: ${idx}, paraNum: ${paraNum}, id: ${spelId}, `;
+        loopMsg + `, score: ${sNum}, item: ${idx}, id: ${spelId}, `;
       yieldMsg += `string: '${str}', duration: ${durationOf(score[idx])}`;
       //
       // show the spel and schedule its fade-out
@@ -211,17 +211,19 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
       devLog(">>> remove old paragraph");
       fieldElem.style.opacity = 0;
       await sleep((fieldFadeMs + 250) * durationScale);
-      paras[paraNum].forEach(p => hideSpel(document.getElementById(p), config, toggleOpts));
+      // the spels this score showed
+      for (const id of new Set(score.map(it => it.id)))
+        if (id !== "PAUSE" && id !== "AUTOFADE") hideSpel(document.getElementById(id), config, toggleOpts);
       await sleep((settings.clearPauseMs ?? clearPauseMs) * durationScale);
     } else if (unitFade) {
       // the unit is over after each score ("score"), after the one that
       // ends its ofld ("ofld"; an ofld-less score ends it too), or
-      // after the cycle's last score ("cycle"); with cycleScores an
-      // ofld ends at the score after which the next score is in another
-      // ofld (scoreEndsField)
-      const lastOfCycle = sNum === scores.length - 1;
+      // after the cycle's last score ("cycle"); an ofld ends at the
+      // score after which the next score is in another ofld
+      // (scoreEndsField)
+      const lastOfCycle = k === order.length - 1;
       const unitOver = fade.out === "score" || lastOfCycle
-        || (fade.out === "ofld" && (config.cycleScores ? scoreEndsField(sNum, { scores, spels }) : endsOfld(sNum, { paras, spels })));
+        || (fade.out === "ofld" && scoreEndsField(sNum, { scores, spels, next }));
       if (unitOver && config.running) {
         // the whole unit shows for at least holdMs (from its last spel)
         if (fopt.holdMs > 0) await nap(fopt.holdMs * scale - (Date.now() - fadeUnit.lastAt));
@@ -249,27 +251,18 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
     }
     // the skip, if any, is spent
     if ("skip" in config) config.skip = false;
-    } // end of loop thru this pass's scores
-    // bump paraNum if needed
-    paraNum = ++paraNum % numParas;
-    // can set a higher starting point in config, usually for debugging
-    if (paraNum == 0) paraNum += startPara;
-    //
-    if (paraNum == startPara) {
-      devLog("--- end of cycle --- Duration:", msToTime(Date.now() - cycStart));
-      // end of cycle pause
+    } // end of loop thru the cycle's scores
+    devLog("--- end of cycle --- Duration:", msToTime(Date.now() - cycStart));
+    // end of cycle pause
+    await sleep(cycleGap({ config, settings: lastSettings }) * durationScale);
+    if (config.creditsPauseMs > 0) {
+      // #byline is optional
+      const bl = document.getElementById("byline");
+      if (bl) bl.style.opacity = 1;
+      await sleep(config.creditsPauseMs * durationScale);
+      if (bl) bl.style.opacity = 0;
       await sleep(cycleGap({ config, settings: lastSettings }) * durationScale);
-      if (config.creditsPauseMs > 0) {
-        // #byline is optional
-        const bl = document.getElementById("byline");
-        if (bl) bl.style.opacity = 1;
-        await sleep(config.creditsPauseMs * durationScale);
-        if (bl) bl.style.opacity = 0;
-        await sleep(cycleGap({ config, settings: lastSettings }) * durationScale);
-      }
     }
-    // bump scoreNum
-    scoreNum = ++scoreNum % scores.length;
   } // end of (endless) while loop
 }
 export { play }

@@ -21,10 +21,11 @@ const playValues = (c) => {
 test("defaults come from the schema; the new defaults are the ones we recommend", () => {
   assert.equal(defaults.durationScale, 1);
   assert.equal(defaults.fontWeight, 300);
-  assert.equal(defaults.startPara, 0);
+  assert.equal(defaults.startField, 0);
   assert.equal(defaults.fontSizeVw, 3);
   assert.equal(defaults.interFieldMs, 3000); // read by scoreGap
-  assert.equal(defaults.interParaMs, 1000); // read by scoreGap
+  assert.equal(defaults.interParaMs, undefined, "no default: paragraphs make no gap unless asked");
+  assert.equal("cycleScores" in defaults, false);
   assert.equal(Object.isFrozen(defaults), true);
 });
 
@@ -32,15 +33,24 @@ test("defaultConfig (legacy) keeps its old values", () => {
   assert.equal(defaultConfig.slower, 1.3);
   assert.equal(defaultConfig.fontWeight, 400);
   assert.equal(defaultConfig.fadeWords, 5);
-  // would beat a project's own startingPoint
-  assert.equal("startPara" in defaultConfig, false);
+  // play() takes the missing keys' defaults itself
+  assert.equal("startField" in defaultConfig || "startPara" in defaultConfig || "cycleScores" in defaultConfig, false);
 });
 
-test("aliases: startingPoint is startPara; the current name wins if both are given", () => {
-  assert.equal(normalizeConfig({ startingPoint: 2 }).startPara, 2);
-  assert.equal("startingPoint" in normalizeConfig({ startingPoint: 2 }), false);
-  assert.equal(normalizeConfig({ startingPoint: 2, startPara: 1 }).startPara, 1);
-  assert.equal(createConfig({ startingPoint: 2 }, { warn() {} }).startPara, 2);
+test("retired: startPara, startingPoint and cycleScores are warned about and dropped; startField is the setting now", () => {
+  const warnings = [];
+  const c = createConfig({ startPara: 1, startingPoint: 2, cycleScores: true, startField: 2 }, { warn: (m) => warnings.push(m) });
+  assert.equal(warnings.length, 3);
+  for (const k of ["startPara", "startingPoint", "cycleScores"]) {
+    assert.match(warnings.join("\n"), new RegExp(k));
+    assert.equal(k in c, false, `${k} is dropped`);
+    assert.equal(k in normalizeConfig({ [k]: 1 }), false);
+  }
+  assert.equal(c.startField, 2);
+  assert.equal(createConfig({}).startField, 0);
+  // interParaMs is a setting again, with no default: paragraphs make no gap unless a config says so
+  assert.equal(createConfig({ interParaMs: 700 }).interParaMs, 700);
+  assert.equal("interParaMs" in createConfig({}) && createConfig({}).interParaMs !== undefined, false);
 });
 
 test("aliases: slower is durationScale, at the top level and inside scoreSettings", () => {
@@ -69,9 +79,10 @@ for (const [name, old] of Object.entries(legacy)) {
   test(`${name}: legacy config plays the same through normalizeConfig`, () => {
     // a config that could not be loaded when captured
     if (typeof old === "string") return;
-    const { startingPoint, slower, scoreSettings, ...rest } = old;
+    const { startingPoint, cycleScores, slower, scoreSettings, ...rest } = old;
     const n = normalizeConfig(old);
-    assert.equal(n.startPara, startingPoint);
+    // the paragraph where a cycle started (0 in every project) is gone
+    assert.equal("startingPoint" in n || "startPara" in n || "cycleScores" in n, false);
     if (slower !== undefined) assert.equal(n.durationScale, slower);
     if (scoreSettings) assert.deepEqual(n.scoreSettings.map((e) => e.durationScale), scoreSettings.map((e) => e.slower));
     for (const k of playKeys) if (k in rest) assert.deepEqual(n[k], rest[k], k);
@@ -88,8 +99,8 @@ const projects = { reading: "reading/nbks/data/config.js", reunion: "reunion/nbk
 const changed = {
   // the weight custom.tmpl shows; defaultConfig's 400 never was
   reading: { fontWeight: 300 },
-  // 1 para, 18 scores: a cycle is the whole work, not one score
-  "shi/river-snow": { cycleScores: true },
+  // 1 para, 18 scores: a cycle was already the whole work (cycleScores
+  // true); every cycle is now
 };
 for (const [name, rel] of Object.entries(projects)) {
   const url = new URL(`../../${rel}`, import.meta.url);
@@ -97,13 +108,15 @@ for (const [name, rel] of Object.entries(projects)) {
     if (!existsSync(url)) return t.skip("project folder not present");
     const { config } = await import(url.href);
     const old = { ...legacy[name], ...changed[name] };
-    // every value the project had before is unchanged; the legacy
-    // defaultConfig now also lists two keys the engine always read
-    // (cycleScores, PRODUCTION), at the values that mean "as before"
+    // every value the project had before is unchanged (startingPoint,
+    // always 0, is startField 0 now; cycleScores is no setting any
+    // more); the legacy defaultConfig also lists PRODUCTION, which the
+    // engine always read, at false
     const now = playValues(config), before = playValues(old);
     const extra = Object.keys(now).filter((k) => !(k in before));
     assert.deepEqual(Object.fromEntries(Object.entries(now).filter(([k]) => k in before)), before, "play settings");
-    assert.deepEqual(extra.filter((k) => now[k] !== false || !["cycleScores", "PRODUCTION"].includes(k)), [], "new keys, other than cycleScores/PRODUCTION false");
+    assert.deepEqual(extra.filter((k) => now[k] !== ({ PRODUCTION: false, startField: 0 })[k]), [], "new keys, other than PRODUCTION false and startField 0");
+    assert.equal(old.startingPoint ?? 0, 0, "the fixture started every cycle at paragraph 0, which is startField 0");
     assert.equal(config.fontWeight, old.fontWeight, "fontWeight");
   });
 }
@@ -145,9 +158,10 @@ test("expandScoreSettings: the array goes through createConfig and scoreGap as h
   const { expandScoreSettings, createConfig } = await import("../config.js");
   const { scoreGap } = await import("../score.js");
   const spels = new Map([["a", { ofld: 1 }], ["b", { ofld: 2 }], ["c", { ofld: 3 }]]);
-  const paras = [["a"], ["b"], ["c"]];
+  const scores = [[{ id: "a", duration: 1 }], [{ id: "b", duration: 1 }], [{ id: "c", duration: 1 }]];
   const config = createConfig({ interFieldMs: 2000, scoreSettings: expandScoreSettings({ first: { interFieldMs: 3500 }, last: { interFieldMs: 3500 } }, 3) });
-  const gaps = [0, 1, 2].map((i) => scoreGap(i, { config, settings: config.scoreSettings[i] ?? {}, paras, spels }));
+  const gaps = [0, 1, 2].map((i) => scoreGap(i, { config, settings: config.scoreSettings[i] ?? {}, scores, spels }));
+  // the last score's next is the first score of the next cycle, in another ofld
   assert.deepEqual(gaps, [3500, 2000, 3500]);
 });
 

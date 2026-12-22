@@ -21,8 +21,8 @@ package root, so `import { play, createConfig, sleep } from
   character of every spel in a `.char` span, for `charFades`)
 - `score.js`: `durationOf`, `sumDurations` (once `sumPauses`), `pauseItem`,
   `toggleItems`, `scoreFromTimings`, `resolveScore`, and the helpers
-  `play()` is built from: `scoreGap`, `cycleGap`, `endsField`, `endsOfld`,
-  `resolveFade`, `fadeOptions`, `readingTimes`, `fadeDelay`
+  `play()` is built from: `scoreGap`, `cycleGap`, `scoreEndsField`, `scoreEndsPara`,
+  `ofldOfScore`, `playOrder`, `resolveFade`, `fadeOptions`, `readingTimes`, `fadeDelay`
 - `typography.js`: `typeCss(config, selector)`, the type CSS and the
   fade-time variables, from the config (no browser needed)
 - `mount.js`: `mount(config, fieldElem, { spels, measuredWith, center })`
@@ -123,9 +123,7 @@ writes the `page` keys (`fadeMs`, `fadeInMs`, `fadeOutMs`) as `--fade-in`
 and `--fade-out`, and `fieldFadeMs` as `--field-fade`.
 
 Two notes: `running` is read live, so a page can stop the piece by
-setting it; with `cycleScores` off the first score played is still
-`scores[0]` whatever `startPara` is. `durationScale` scales everything but
-the CSS fade times.
+setting it; `durationScale` scales everything but the CSS fade times.
 
 **Adding a setting:** add it to `configSchema` (default, scope, doc); if
 the pages apply it, to `typeCss` too. If `play()` reads it, a `config.x ??
@@ -138,19 +136,22 @@ Old names still work (through 1.x) and are mapped by `createConfig` and
 
 | Old | Now |
 |---|---|
-| `startingPoint` | `startPara` (wins if both are given) |
 | `slower` | `durationScale` |
 | `spelFadeMs`, `charFadeMs` | `fadeMs` |
 | item `pause` | item `duration` |
 | `fadeWords` 0, -1 | `fadeOut` |
 | `numParas`, `scoredPauseMs` | (retired) |
+| `startPara`, `startingPoint` | (retired: they chose a paragraph; see [Where a cycle starts](#where-a-cycle-starts-startfield)) |
+| `cycleScores` | (retired: a cycle always plays every score) |
 
 - `durationScale` and `fadeMs` also work inside `scoreSettings` entries;
   `durationScale` is `toggleSpel`'s option too. `charFadeMs` counts as
   `fadeMs` with `charFades`, else `spelFadeMs`.
 - `durationOf` reads either `duration` or `pause`; `AUTOFADE` items keep
   `pause` (a word count).
-- `numParas`, `scoredPauseMs` are never read; `createConfig` warns.
+- `numParas`, `scoredPauseMs` are never read, and `startPara`, `startingPoint`
+  and `cycleScores` have gone (0.20.0); `createConfig` warns about them and
+  drops them, and `play()` ignores them.
 
 `scripts/migrate-scores-to-duration.js` renames `pause` to `duration` in a
 `scores.json` (`--write` to overwrite; otherwise it prints). Timing keys
@@ -159,13 +160,13 @@ a warning: see [Units](#units-milliseconds-everywhere).
 
 ### Legacy: `defaultConfig`
 
-The 0.x object, kept as it was (plus `cycleScores` and `PRODUCTION`) so
+The 0.x object, kept as it was (plus `PRODUCTION`) so
 that a project that spreads it plays exactly as before: `reunion`, `shi`
 and `reading` do. Its values differ from the new defaults: `slower` 1.3
 (now `durationScale`; reading relies on it, so moving over means
 `durationScale: 1.3`), `fontWeight` 400, and no `clearPauseMs` (`play()`
-then uses 500), `interParaMs`, `interFieldMs` or `startPara`. A config
-without the gap keys gets `interScoreMs` throughout. New projects use
+then uses 500), `interParaMs`, `interFieldMs` or `startField` (`play()`
+then uses 0). A config without the gap keys gets `interScoreMs` throughout. New projects use
 `createConfig`.
 
 ### `ofld`, `sctn`, `chpt`
@@ -173,29 +174,67 @@ without the gap keys gets `interScoreMs` throughout. New projects use
 An **`ofld` (open field) is a screen**: the scene, of any length, on
 display at one time. The notebook measures every spel from the top of its
 ofld, and the player is free to show one ofld after another at the same
-origin. The engine does not yet play an ofld as a unit: it plays `paras`
-in order, and uses the ofld only to decide where a field ends
-(`interFieldMs`, `fadeOut: "ofld"`). `sctn` and `chpt` are **measurement
+origin. The engine does not play an ofld as a unit: it plays the
+`scores` in order, and a score belongs to the ofld of the first spel it
+names (it may name spels of any ofld, and a generated score names none).
+The ofld decides where a field ends (`interFieldMs`, `fadeOut: "ofld"`)
+and where a cycle starts (`startField`). A `para` is an optional unit: the
+engine plays no para by itself, but `interParaMs` gives every one a regular
+gap (see [Gaps](#gaps-between-units)), and it hands the paras to generators. `sctn` and `chpt` are **measurement
 only**: every spel records its section and chapter, nothing uses them.
 
 **Making a piece ofld by ofld.** The scoring notebook's export merges with
 the data folder by ofld (template 1.6.0, see `TEMPLATE-CHANGELOG.md`): an
 ofld not in the folder is added, one that is there is left as it is (hand
-edits included) unless it is ticked to be replaced, and every file it
-replaces is first copied to `_export-backup/`. A score belongs to the ofld
+edits included) unless it is chosen to be replaced, and every file it
+replaces is first copied to `_export-backup/`. An ofld whose text has
+changed can instead be set to "new text, keep the folder's scores"
+(template 1.7.0): the folder's scores are put on the new spels by
+matching the old and new text (see `TEMPLATE-CHANGELOG.md`). A score belongs to the ofld
 of its spels and should not span oflds (the notebook cuts a para at an
 ofld boundary); the scores of the merged `scores.json` are numbered in
 the order of their ofld, which is what `scoreSettings` counts.
 
+## Where a cycle starts: `startField`
+
+A **cycle** is once through the scores of the project, in the order of
+`scores.json`. A score is tied to an ofld, not to a paragraph: it belongs to the
+ofld of the first spel it names, and when composing it may pull in any spel of
+the project.
+
+`startField` says where the cycle starts, chiefly for debugging (go straight
+to the ofld you are working on):
+
+- `0` (the default): at the first score, so all of them are played;
+- `n`: at the first score in the `n`-th ofld, counted from 0 in the order
+  the scores come to their ofld (so `1` is the second);
+- `"ofld3"`: at the first score in the ofld of that name.
+
+The scores before it are **skipped**, in every cycle (the piece loops over
+the rest). A field that is not there (a name that no score has, an `n` past
+the last ofld, spels recorded without their `ofld`) starts at the first
+score, with a console warning (not for the default `0`). `playOrder` in
+`score.js` is the list of score numbers a cycle plays.
+
+*Before 0.20.0* `startPara` chose a paragraph, but never a score (the first
+score played was `scores[0]` whatever it was), and `cycleScores` (default
+off) chose between "one score per paragraph, `paras[i]` with `scores[i]`" and
+"one cycle plays every score". Now a cycle always plays its scores in turn. A
+project that had one score per paragraph (`reading`, `reunion`) plays as
+before. What `cycleScores` off had added has changed like this: the gap
+after a score that ends a paragraph is `interParaMs` still, but a paragraph is
+now found from the score (its last spel is a para's last: see
+[Gaps](#gaps-between-units)); the legacy wipe (`fadeWords: 0`) clears the
+spels the score showed, not `paras[i]`; `paraFadeWords` counts scores.
+
 ## Per-score settings
 
 A piece that is one poem played through several scores (a read-in, a
-pulse, an erasure ...) may need each score to behave differently. Two
-config keys, both optional:
+pulse, an erasure ...) may need each score to behave differently. A cycle
+plays every score in `scores.json`, in order (see
+[Where a cycle starts](#where-a-cycle-starts-startfield)), and the optional
+config key `scoreSettings` gives each its own settings:
 
-- `cycleScores: true`: one cycle plays **every** score in `scores.json`, in
-  order (the default is one score per paragraph, `paras[i]` with
-  `scores[i]`). There is then a single "paragraph" to the cycle.
 - `scoreSettings`: an array indexed by score number; each entry may hold
   - `durationScale`: replaces the config's for this score: its durations,
     fade timings and per-character delay. `0` plays the score at once.
@@ -247,10 +286,10 @@ may override either in `scoreSettings`):
   the last item and its gap the score's spels fade.
 - `"ofld"`: as `"score"`, but the spels stay while the field (ofld) goes
   on: after the score that ends the ofld, and its gap, the whole ofld
-  fades. The cycle's last score ends it too. With `cycleScores` off,
-  spels without a recorded `ofld` count as ending one at every score; with
-  it on, a score ends its ofld when the next score is in another ofld (a
-  generated score, or spels without an `ofld`, never ends one).
+  fades. The cycle's last score ends it too. A score ends its ofld when
+  the next score is in another ofld (the ofld of a score is that of the
+  first spel it names; a generated score, or spels without an `ofld`,
+  never ends one).
 - `"cycle"`: nothing fades until the cycle's last score and its gap are
   over, then everything fades: a piece that builds up.
 
@@ -334,7 +373,7 @@ hidden too). Prefer `fadeOut` in new work; the special values will go at
 ## When spels fade out (`fadeOut: "window"`)
 
 A spel fades `fadeWords` spels after it appears (`fadeWords` > 0; with
-`paraFadeWords`, an array, it may differ by paragraph), timed from the
+`paraFadeWords`, an array by score number, it may differ by score), timed from the
 moment it appears by the **reading time** of itself and the `fadeWords`
 spels after it (`readingTimes`, `fadeDelay` in `score.js`). A score item's
 duration can carry the whitespace after a line's last spel; that
@@ -358,25 +397,23 @@ last fade-out, then the gap.
 ## Gaps between units
 
 After a score's last item the engine waits for its last scheduled fade-out,
-then the gap. The gap is `interScoreMs`, unless the score ends a unit with
-a gap of its own, which then replaces it (`cycleScores` off, where score
-*i* plays `paras[i]`):
+then the gap. The gap is `interScoreMs`, unless the score ends a unit that has a
+gap of its own, which then replaces it:
 
-- `interFieldMs` after a score that ends a field: the next paragraph's
-  first spel is in another `ofld`, or it is the last paragraph. The field
-  outranks the paragraph.
-- `interParaMs` after any other score that ends a paragraph (with
-  `cycleScores` off, every other score; spels without a recorded `ofld`
-  never end a field).
+- `interFieldMs` after a score that ends a field: the score played next is in
+  another `ofld`. The ofld of a score is that of the first spel it names, so a
+  generated score names none, and neither it nor the score before it is known
+  to end a field; spels without a recorded `ofld` never end one. After the
+  cycle's last score "the next" is the cycle's first score, so it ends its
+  field if that one is in another ofld. The field outranks the paragraph.
+- `interParaMs`, if the config has one (it has no default), after a score that
+  ends a paragraph: the last spel it names is the last spel of a para in
+  `paras.json`. A para is an optional unit, marked in the galley: a score is
+  not tied to one, and a piece that sets no `interParaMs` has no paragraph
+  gaps. A generated score ends no para.
 
-With `cycleScores` on a score is not a paragraph, so `interParaMs` never
-applies; but a score still ends a field when the **next score** is in
-another `ofld` (the ofld of a score is that of the first spel it names),
-and `interFieldMs` is its gap then. A generated score names no spel, so
-neither it nor the score before it is known to end a field; spels without
-a recorded `ofld` never end one. After every other score, and after the
-cycle's last (which `interCycleMs` follows), the gap is `interScoreMs`.
-`interCycleMs` is waited once before the first score (the config's) and
+`interCycleMs` follows the cycle's last score's gap. `interCycleMs` is waited
+once before the first score (the config's) and
 again after the cycle's last score and its gap (that score's own
 `interCycleMs` first). If `creditsPauseMs` is above 0, `#byline` is shown
 for that long after the first end-of-cycle wait, hidden, and the wait is
