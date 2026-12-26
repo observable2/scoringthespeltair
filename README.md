@@ -22,7 +22,7 @@ package root, so `import { play, createConfig, sleep } from
 - `score.js`: `durationOf`, `sumDurations` (once `sumPauses`), `pauseItem`,
   `toggleItems`, `scoreFromTimings`, `resolveScore`, and the helpers
   `play()` is built from: `scoreGap`, `cycleGap`, `scoreEndsField`, `scoreEndsPara`,
-  `ofldOfScore`, `playOrder`, `resolveFade`, `fadeOptions`, `readingTimes`, `fadeDelay`
+  `ofldOfScore`, `playOrder`, `resolveFade`, `fadeOptions`
 - `typography.js`: `typeCss(config, selector)`, the type CSS and the
   fade-time variables, from the config (no browser needed)
 - `mount.js`: `mount(config, fieldElem, { spels, measuredWith, center })`
@@ -278,8 +278,8 @@ number outside the scores, throws.
 `fadeOut` says **what** fades the spels; `fadeStyle` says **how** (a score
 may override either in `scoreSettings`):
 
-- `"window"`: each spel fades `fadeWords` spels after it appears (see
-  [When spels fade out](#when-spels-fade-out-fadeout-window)).
+- `"window"`: `fadeWords` spels show at once; the oldest fades as the next
+  appears (see [When spels fade out](#when-spels-fade-out-fadeout-window)).
 - `"scored"`: the engine never fades; the score does, with `toggleItems`
   or items with `duration: 0`, item by item.
 - `"score"`: items only show (their durations are display times); after
@@ -372,32 +372,37 @@ hidden too). Prefer `fadeOut` in new work; the special values will go at
 
 ## When spels fade out (`fadeOut: "window"`)
 
-A spel fades `fadeWords` spels after it appears (`fadeWords` > 0; with
-`paraFadeWords`, an array by score number, it may differ by score), timed from the
-moment it appears by the **reading time** of itself and the `fadeWords`
-spels after it (`readingTimes`, `fadeDelay` in `score.js`). A score item's
-duration can carry the whitespace after a line's last spel; that
-end-of-unit time delays what is faded **in** next, never what is faded
-**out**. So:
+A window of `fadeWords` spels (`fadeWords` > 0; with `paraFadeWords`, an
+array by score number, it may differ by score) slides along the score: up to
+`fadeWords` spels show at once, and the oldest fades at the moment the next
+one starts to appear. So a window of 7 shows seven spels before the first
+fades, whatever the durations: they are counted, not timed. `PAUSE` and
+`AUTOFADE` items are not spels and are not counted.
 
-- a spel in the middle of a line reads in its **duration**, as scored or
-  recorded;
-- a spel that ends a line or the score reads in its `spelTime` estimate
-  (no gap), scaled by the score's **pace**: the sum of its mid-line
-  durations over the sum of their estimates. A linear score has pace 1;
-  one timed from a recording has the recording's pace. Spels without a
-  recorded position (`topvw`) count as line ends;
-- `PAUSE` and `AUTOFADE` items add nothing.
+A score with no more spels than the window shows them all, then fades
+them in turn, as if the score began again: the oldest as the last item's
+duration is over, the next after the first item's duration, and so on
+(so a window larger than a score is the same as one the size of the
+score). A score that is longer fades its last `fadeWords` spels in the
+same way. A skip, or stopping, fades them at once.
+
+*Before 0.21.0* a spel's fade was timed from the **estimated reading time** of
+itself and the `fadeWords` spels after it (`readingTimes` and `fadeDelay`,
+now gone). That is shorter than a recorded score's durations, so a window
+of 7 showed two or three spels, not seven, and a spel named twice (toggled
+off by its second item) was toggled on again by its stale fade. A project
+that fades by window (`fadeOut: "window"`, or `fadeWords` > 0 without
+`fadeOut`) now keeps `fadeWords` spels showing for longer.
 
 An item `{ "id": "AUTOFADE", "pause": n }` in a score turns on window
 fading from there on, with `fadeWords` set to the word count `n`, whatever
-`fadeOut` says. The wait after a score's last spel still lasts until the
-last fade-out, then the gap.
+`fadeOut` says. The wait after a score's last spel lasts until the last
+spel has faded, then the gap.
 
 ## Gaps between units
 
-After a score's last item the engine waits for its last scheduled fade-out,
-then the gap. The gap is `interScoreMs`, unless the score ends a unit that has a
+After a score's last item (and, with a window, the fading of the spels still
+showing) the engine waits for the gap. The gap is `interScoreMs`, unless the score ends a unit that has a
 gap of its own, which then replaces it:
 
 - `interFieldMs` after a score that ends a field: the score played next is in

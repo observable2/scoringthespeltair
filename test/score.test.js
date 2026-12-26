@@ -2,7 +2,7 @@
 // resolveScore
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scoreFromTimings, toggleItems, pauseItem, resolveScore, sumDurations, sumPauses, durationOf, readingTimes } from "../score.js";
+import { scoreFromTimings, toggleItems, pauseItem, resolveScore, sumDurations, sumPauses, durationOf } from "../score.js";
 
 test("scoreFromTimings: start-to-next-start in ms, the last word its own length, plus extraMs", () => {
   const timings = [
@@ -52,29 +52,6 @@ test("resolveScore: unknown generators and bad results are named", () => {
   assert.throws(() => resolveScore("g", {}, { g: () => "not a score" }), /must return an array/);
 });
 
-test("readingTimes / fadeDelay: fade-outs run on reading time, not on the line breaks in pauses, at the score's own pace", async () => {
-  const { readingTimes, fadeDelay } = await import("../score.js");
-  const { spelTime } = await import("../timetoread.js");
-  const read = spelTime("aa", "", 1, { whitespace: "respect" });
-  const at = (id, topvw) => [id, { string: id + id, para: "p", clmn: "l", ofld: "o", topvw, heightvw: 5 }];
-  // a b / c d: b ends line 1, d ends the score
-  const spels = new Map([at("a", 0), at("b", 0), at("c", 5), at("d", 5)]);
-  // linear score: b's duration carries a 1000 ms line break
-  const linear = [{ id: "a", duration: read }, { id: "b", duration: read + 1000 }, { id: "c", duration: read }, { id: "d", duration: read }];
-  assert.deepEqual(readingTimes(linear, spels), [read, read, read, read]);
-  assert.equal(fadeDelay(readingTimes(linear, spels), 0, 2), 3 * read);
-  // recorded at half the estimated pace: mid-line durations are used as
-  // they are, line ends are scaled
-  const slow = [{ id: "a", duration: 2 * read }, { id: "b", duration: 3000 }, { id: "c", duration: 2 * read }, { id: "d", duration: 9999 }];
-  assert.deepEqual(readingTimes(slow, spels), [2 * read, 2 * read, 2 * read, 2 * read]);
-  const withPause = [linear[0], pauseItem(500), ...linear.slice(1)];
-  assert.equal(readingTimes(withPause, spels)[1], 0);
-  // wraps
-  assert.equal(fadeDelay(readingTimes(linear, spels), 3, 1), 2 * read);
-  // unknown spel: its duration
-  assert.deepEqual(readingTimes([{ id: "x", duration: 70 }], spels), [70]);
-});
-
 test("a score item's `pause` (the former name) is read as its duration", () => {
   assert.equal(durationOf({ id: "a", pause: 7 }), 7);
   assert.equal(durationOf({ id: "a", duration: 9 }), 9);
@@ -82,9 +59,6 @@ test("a score item's `pause` (the former name) is read as its duration", () => {
   assert.equal(durationOf({ id: "a", duration: 0, pause: 5 }), 0);
   assert.equal(sumDurations([{ id: "a", pause: 3 }, { id: "b", duration: 4 }], 0, 2), 7);
   assert.equal(sumPauses, sumDurations);
-  const spels = new Map([["a", { string: "a" }]]);
-  assert.deepEqual(readingTimes([{ id: "x", pause: 70 }], spels), [70]);
-  assert.deepEqual(readingTimes([{ id: "x", duration: 70 }], spels), [70]);
 });
 
 test("resolveFade: fadeOut and fadeStyle, the score's first; without fadeOut it is read from fadeWords as before", async () => {

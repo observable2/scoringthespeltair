@@ -1,7 +1,7 @@
 import { sleep, msToTime } from "./timing.js";
 import { createDevLog } from "./dev.js";
 import { toggleSpel, hideSpel } from "./display.js";
-import { durationOf, sumDurations, fadeDelay, readingTimes, resolveScore, resolveFade, fadeOptions, playOrder, scoreEndsField, scoreGap, cycleGap } from "./score.js";
+import { durationOf, resolveScore, resolveFade, fadeOptions, playOrder, scoreEndsField, scoreGap, cycleGap } from "./score.js";
 import { shuffle } from "./math.js";
 import { defaults, fadeTimes } from "./config.js";
 // options.generators: { name: (context, ...args) => score }, for scores
@@ -46,10 +46,9 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
     // the spels shown since the last fade-out of a whole score / ofld /
     // cycle, and when the last appeared
     fadeUnit = { shown: [], lastAt: 0 },
-    // when (Date.now) the last scheduled fade-out of the score is due
-    fadeEnd = 0,
+    // fadeOut "window": the spels showing, oldest first
+    windowShown = [],
     autoFade = false,
-    fadePause = 0,
     fadeWords = config.fadeWords,
     idx,
     lastSettings = {},
@@ -124,7 +123,6 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
     devLog("scores:",scores); // DEBUG
     devLog("score:", sNum, "score items:", score.length);
     // play each item of the score: show its spel for its duration
-    const readTimes = readingTimes(score, spels); // for the fade-outs
     // fadeOut "score" / "ofld" / "cycle": what this score shows, in
     // order, with the time each holds (ms); the unit is faded out
     // together or in sequence once it is over (see below)
@@ -146,7 +144,6 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
         autoFade = true;
         // AUTOFADE items keep a word count in `pause`, not a duration
         fadeWords = score[idx].pause;
-        fadePause = sumDurations(score, idx, fadeWords);
         devLog("In-score AUTOFADE of:", fadeWords, "at score:", sNum, "item:", idx);
         continue;
       }
@@ -160,10 +157,20 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
         loopMsg + `, score: ${sNum}, item: ${idx}, id: ${spelId}, `;
       yieldMsg += `string: '${str}', duration: ${durationOf(score[idx])}`;
       //
-      // show the spel and schedule its fade-out
+      // show the spel
       let elem;
       if (spelId !== "PAUSE") {
         elem = document.getElementById(spelId);
+        // fadeOut "window": at most fadeWords spels show at once. The
+        // oldest fades as this one starts to appear (a score of fewer
+        // spels than that shows them all before the first fades)
+        const inWindow = (fade.out === "window" || fade.legacy || autoFade) && fadeWords > 0;
+        // (a spel named again while it shows is toggled off by that
+        // item: it leaves the window, and nothing has to fade for it)
+        const leaving = inWindow && windowShown.includes(elem);
+        if (inWindow && !leaving) {
+          while (windowShown.length >= fadeWords) hideSpel(windowShown.shift(), config, toggleOpts);
+        }
         if (revealTogether) {
           if (!revealed) {
             revealed = true;
@@ -178,32 +185,30 @@ async function play(config, fieldElem, spels, paras, scores, options = {}) {
             fadeUnit.lastAt = Date.now();
           }
         } else {
+          if (leaving) windowShown.splice(windowShown.indexOf(elem), 1);
+          else if (inWindow) windowShown.push(elem);
           await toggleSpel(elem, config, toggleOpts);
           if (unitFade) { unitShown.push({ elem, ms: durationOf(score[idx]) * scale }); fadeUnit.lastAt = Date.now(); }
-        }
-        // The fade-out is timed from now, by the reading time of this
-        // spel and the next fadeWords (fadeDelay), not by their score
-        // durations, which may carry end-of-unit whitespace (line
-        // breaks ...): that delays what is faded IN next, never what is
-        // faded OUT.
-        // (legacy: fadeWords alone decided)
-        const windowFades = fade.out === "window" || fade.legacy || autoFade;
-        if (windowFades && fadeWords > 0) fadePause = fadeDelay(readTimes, idx, fadeWords);
-        else if (!windowFades) fadePause = 0;
-        if (fadePause > 0) {
-          fadeEnd = Math.max(fadeEnd, Date.now() + fadePause * scale);
-          sleep(fadePause * scale).then(() => toggleSpel(elem, config, toggleOpts));
         }
       }
       // pause for both actual spels and PAUSE items
       // durations usually come from the temporal data
       await nap(durationOf(score[idx]) * scale);
     } // end of loop thru current score
-    // between scores: wait for the last fade-out (scaled by this
-    // score's durationScale), then the gap (scaled by the config's).
-    // The fade-outs run on their own clock, so may already be done.
-    await nap(Math.max(0, fadeEnd - Date.now()) + interScoreMs * durationScale);
-    fadeEnd = 0;
+    // fadeOut "window": the score is over, so the spels still showing
+    // fade out in turn, as if the score began again: the oldest at once,
+    // the next after the first item's duration, and so on (a skip, or
+    // stopping, fades them at once)
+    if (windowShown.length) {
+      const again = score.filter(it => it.id !== "PAUSE" && it.id !== "AUTOFADE");
+      for (let n = 0; windowShown.length; n++) {
+        if (n > 0 && config.running && !config.skip) await nap(durationOf(again[(n - 1) % again.length]) * scale);
+        hideSpel(windowShown.shift(), config, toggleOpts);
+        if (!config.running || config.skip) windowShown.splice(0).forEach(e => hideSpel(e, config, toggleOpts));
+      }
+    }
+    // between scores: the gap (scaled by the config's durationScale)
+    await nap(interScoreMs * durationScale);
     // fade out the unit: the whole field after each score (the legacy
     // fadeWords 0), or the score's / ofld's / cycle's spels, once the
     // unit is over

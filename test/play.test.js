@@ -281,6 +281,24 @@ test("play(): legacy fadeWords -1 (no fadeOut) fades nothing; fadeWords 1 fades 
   assert.ok(w.includes("b") || w.includes("ab"), `window fades ran: ${w}`);
 });
 
+test("play(): fadeOut \"window\" keeps fadeWords spels showing: the oldest fades as the next starts; the rest slide out at the end", { skip: !JSDOM }, async () => {
+  const one = { scores: [["a", "b", "c", "d"].map((id) => ({ id, duration: 200 }))], paras: [["a", "b", "c", "d"]] };
+  const win = async (n) => (await fadeStates({ fadeOut: "window", fadeWords: n }, one)).slice(0, 9);
+  // (the fade of the oldest and the appearing of the next are one moment: "ab" -> "bc")
+  assert.deepEqual((await win(2)).slice(0, 6), ["a", "ab", "bc", "cd", "d", ""]);
+  assert.deepEqual((await win(3)).slice(0, 7), ["a", "ab", "abc", "bcd", "cd", "d", ""]);
+  // a window as large as the score, or larger, shows all of it before the first fades
+  assert.deepEqual((await win(4)).slice(0, 8), ["a", "ab", "abc", "abcd", "bcd", "cd", "d", ""]);
+  assert.deepEqual((await win(7)).slice(0, 8), ["a", "ab", "abc", "abcd", "bcd", "cd", "d", ""]);
+});
+
+test("play(): fadeOut \"window\": a spel named twice is toggled off by its second item and leaves the window (it does not come back)", { skip: !JSDOM }, async () => {
+  const dup = { scores: [[{ id: "a", duration: 200 }, { id: "a", duration: 200 }, { id: "b", duration: 200 }, { id: "c", duration: 200 }, { id: "d", duration: 200 }]], paras: [["a", "b", "c", "d"]] };
+  const st = (await fadeStates({ fadeOut: "window", fadeWords: 2 }, dup)).slice(0, 8);
+  // a on, a off; then b, c, and d pushes b out; the rest slide out; a is never shown again
+  assert.deepEqual(st.slice(0, 7), ["a", "", "b", "bc", "cd", "d", ""]);
+});
+
 test("play(): fadeOut \"cycle\" keeps everything until the cycle's last score is over", { skip: !JSDOM }, async () => {
   const states = await fadeStates({ fadeOut: "cycle" });
   assert.deepEqual(states.slice(0, 5), ["a", "ab", "abc", "abcd", ""]);

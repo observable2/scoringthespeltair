@@ -44,8 +44,8 @@ const configSchema = {
   },
   fadeOut: {
     default: undefined, scope: "play",
-    doc: "what fades the spels out: \"window\" (each fades "
-      + "fadeWords spels later), \"scored\" (the score's own "
+    doc: "what fades the spels out: \"window\" (fadeWords spels "
+      + "show at once; the oldest fades as the next appears), \"scored\" (the score's own "
       + "items do it), \"score\" / \"ofld\" / \"cycle\" (that unit's "
       + "spels fade after its last score and gap). Absent: read "
       + "from fadeWords (n > 0 window; 0 wipes the field after "
@@ -90,8 +90,9 @@ const configSchema = {
   },
   fadeWords: {
     default: 5, scope: "play",
-    doc: "with fadeOut \"window\": each spel fades this many spels "
-      + "later. Legacy (no fadeOut): 0 wipes the field after "
+    doc: "with fadeOut \"window\": this many spels show at once; the "
+      + "oldest fades as the next appears (a score with fewer spels "
+      + "shows all of them first, then they fade in turn). Legacy (no fadeOut): 0 wipes the field after "
       + "each score; -1 leaves fading to the scores",
   },
   paraFadeWords: {

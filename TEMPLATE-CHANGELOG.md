@@ -29,6 +29,25 @@ When it is generic:
    renumbers cell ids when it saves, and lists every shared cell whose
    code differs, and any notebook behind the template.
 
+## 1.13.0 (engine 0.21.0)
+
+- **The engine counts the spels of a `"window"` fade** (`fadeWords`): up
+  to that many show at once, and the oldest fades as the next one
+  appears. Before, it was timed from estimated reading times, which for
+  a recorded score gave two or three spels, whatever `fadeWords` said.
+  A score with fewer spels than the window shows them all, then they
+  fade in turn. A spel named twice in a score leaves the window and does
+  not come back. `readingTimes` and `fadeDelay` are removed (nothing
+  else used them). The "Fading" documentation cell says so.
+- The notebooks load engine v0.21.0 (the `engine` line of the first
+  cell); the stamp is 1.13.0. Nothing else in the machinery changed.
+- Migrating: bump the engine pin (`package.json`, and the `engine`
+  line), and set `fadeWords` to the window you want, now that it is a
+  count: a piece that had 5 and looked right with two or three words
+  showing will show five. A project not fading by window (`fadeOut` of
+  `"score"`, `"ofld"`, `"cycle"`, `"scored"`, or `fadeWords` 0 or -1)
+  plays as before.
+
 ## 1.12.0 (engine 0.20.0, unchanged)
 
 - **The settings the spels are measured in are an editable table, and

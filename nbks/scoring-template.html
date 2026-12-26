@@ -3,7 +3,7 @@
   <title>Scoring Template</title>
   <script id="1" type="text/markdown" output="frame">
     # Scoring Template
-    ### Version 1.12.0
+    ### Version 1.13.0
     ## Scoring the Spelt Air
     ### *This is the working document, Fall 2026*
     *Scoring the Spelt Air* is a gathering of tools and conventions that will
@@ -25,7 +25,7 @@
     // "@v0.5.0" pins it. To move to a new release, change this
     // tag (scripts/bump.js does it for a whole project; see the
     // engine's README, "Releases").
-    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.20.0";
+    const engine = "https://cdn.jsdelivr.net/gh/observable2/scoringthespeltair@v0.21.0";
     const load = async (f) => {
       try { return await import(`${engine}/${f}`); }
       catch (e) { throw new Error(`Could not load the engine file ${f} from ${engine} (offline, or tag missing?): ${e.message}`); }
@@ -2641,8 +2641,10 @@
       `fadeWords` to `n` from here on (`pause` here is a word count, not a
       time).
     - **Fading.** `fadeOut` chooses what fades the spels:
-      - `"window"`: each spel fades `fadeWords` spels after it (a moving
-        window; `paraFadeWords` gives one value per score).
+      - `"window"`: `fadeWords` spels show at once, and the oldest fades as
+        the next appears (a moving window, counted in spels, not timed; a
+        score with fewer spels shows them all, then they fade in turn;
+        `paraFadeWords` gives one value per score).
       - `"scored"`: the engine never fades; the scores do (they toggle spels
         on and off).
       - `"score"`: a score's spels fade after its last item and its gap

@@ -1,5 +1,4 @@
 import { mod } from "./math.js";
-import { spelTime } from "./timetoread.js";
 
 // The duration of a score item, in ms: the time it holds before the
 // next item. A score item is { id, duration }. Scores made before the
@@ -18,57 +17,6 @@ function sumDurations(score, idx, n, { skipPauses = false } = {}) {
   return total;
 }
 const sumPauses = sumDurations; // the former name
-
-// Reading times for fading out: for each item of a score, how long it
-// takes to read, WITHOUT the end-of-unit time its duration may carry
-// (the whitespace after a line's last spel: a line break ...). That
-// time belongs before the next unit is faded IN, not to when words fade
-// OUT.
-//  - A spel in the middle of a line (the next item is a spel on the
-//    same line, by `topvw`, para, clmn and ofld) has no such
-//    whitespace: its duration IS its reading time, as scored or
-//    recorded.
-//  - A spel that ends a line (or the score, or has no recorded
-//    position) is estimated (`spelTime` of its string, no gap) and
-//    scaled by this score's pace: the sum of its mid-line durations
-//    over the sum of their estimates. A linear score (durations from
-//    spelTime) has pace 1; a score timed from a recording has the pace
-//    of that recording.
-//  - "PAUSE" and "AUTOFADE" items are not spels and read in 0. A spel
-//    not in `spels` reads in its duration.
-const fadeReadOptions = { whitespace: "respect" };
-function readingTimes(score, spels) {
-  const isSpel = (item) => item.id !== "PAUSE" && item.id !== "AUTOFADE";
-  const info = (item) => (isSpel(item) ? spels?.get(item.id) : undefined);
-  const estimate = (spel) => spelTime(spel.string, "", 1, fadeReadOptions);
-  const sameLine = (a, b) => a && b && a.topvw !== undefined && b.topvw !== undefined
-    && a.para === b.para && a.clmn === b.clmn && a.ofld === b.ofld
-    && Math.abs(a.topvw - b.topvw) < 0.5 * (a.heightvw ?? 1);
-  let recorded = 0, estimated = 0;
-  const midLine = score.map((item, i) => {
-    const here = info(item);
-    const next = score[i + 1];
-    const mid = here?.string !== undefined && durationOf(item) > 0 && next && isSpel(next) && sameLine(here, info(next));
-    if (mid) { recorded += durationOf(item); estimated += estimate(here); }
-    return mid;
-  });
-  const pace = estimated > 0 ? recorded / estimated : 1;
-  return score.map((item, i) => {
-    if (!isSpel(item)) return 0;
-    const here = info(item);
-    if (here?.string === undefined) return durationOf(item);
-    return midLine[i] ? durationOf(item) : Math.round(estimate(here) * pace);
-  });
-}
-
-// How long after a spel appears it fades out, when it fades n spels
-// later (ms, before durationScale): the reading times (see
-// readingTimes) of the spel and the n after it, wrapping around.
-const fadeDelay = (times, idx, n) => {
-  let total = times[idx];
-  for (let i = 0; i < n; ++i) total += times[mod(idx + i + 1, times.length)];
-  return total;
-};
 
 // A score item that shows nothing and waits `ms`:
 // { id: "PAUSE", duration: ms }. A whole score may be one such item (a
@@ -235,8 +183,9 @@ function scoreGap(sNum, { config, settings = {}, spels, scores, paras, next }) {
 
 // What fades the spels out, and how (README, "Fading"). The score's
 // own settings come first, then the config:
-//   fadeOut   "window"  each spel fades fadeWords spels after it
-//                       (n = config.fadeWords)
+//   fadeOut   "window"  fadeWords spels show at once: the oldest fades
+//                       as the next appears (n = config.fadeWords;
+//                       a score of fewer spels shows them all first)
 //             "scored"  the engine never fades: the score's own items
 //                       do (toggleItems)
 //             "score"   a score's spels fade after its last item and
@@ -266,4 +215,4 @@ function resolveFade(config, settings = {}) {
 // of the cycle may override it. It comes after the score's own gap.
 const cycleGap = ({ config, settings = {} }) => settings.interCycleMs ?? config.interCycleMs;
 
-export { scoreGap, scoreEndsField, scoreEndsPara, ofldOfScore, playOrder, resolveFade, fadeOptions, cycleGap, durationOf, sumDurations, sumPauses, fadeDelay, readingTimes, pauseItem, toggleItems, scoreFromTimings, resolveScore };
+export { scoreGap, scoreEndsField, scoreEndsPara, ofldOfScore, playOrder, resolveFade, fadeOptions, cycleGap, durationOf, sumDurations, sumPauses, pauseItem, toggleItems, scoreFromTimings, resolveScore };
