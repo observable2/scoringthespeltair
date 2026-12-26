@@ -5,12 +5,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { configSchema } from "../config.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, "..", "nbks", "scoring-template.html"), "utf8");
 const cell = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((body) => body.includes("const planExport"));
-const { planExport, mergeExport, scoreTable, mergeConfig, alignSpels, remapScore } =
-  new Function(`${cell}\nreturn { planExport, mergeExport, scoreTable, mergeConfig, alignSpels, remapScore }`)();
+// (`configSchema` is a name the notebook's engine cell gives the merge cell)
+const { planExport, mergeExport, scoreTable, mergeConfig, configChanges, alignSpels, remapScore } =
+  new Function("configSchema", `${cell}\nreturn { planExport, mergeExport, scoreTable, mergeConfig, configChanges, alignSpels, remapScore }`)(configSchema);
 
 const spel = (id, ofld, extra = {}) => [id, { id, string: id, ofld, para: ofld, leftvw: 0, ...extra }];
 const item = (id, duration = 100) => ({ id, duration });
@@ -137,6 +139,33 @@ test("mergeConfig: add keeps the folder's values and adds missing keys (and font
   assert.deepEqual(mergeConfig(nbConfig, null, "keep"), nbConfig);
 });
 
+test("mergeConfig: measure takes the notebook's measurement settings and fonts, keeps the animation, adds what is missing", () => {
+  // the notebook has the settings table (the measure scope and fonts) and the engine's defaults for the rest
+  const nbConfig = { fontSizeVw: 2, lineHeight: 1.5, clmnRight: 30, opsz: null, fadeOut: "score", durationScale: 1,
+    charFades: true, fonts: { cursive: { family: "Y", sizeVw: 4 } } };
+  const disk = { fontSizeVw: 2.5, lineHeight: 1.5, clmnRight: 35, opsz: 14, fadeOut: "window", fadeWords: 7, durationScale: 1.5,
+    scoreSettings: [null, { fadeOut: "window" }], fonts: { cursive: { family: "X" }, mono: "M" } };
+  const merged = mergeConfig(nbConfig, disk, "measure");
+  assert.deepEqual(merged, { fontSizeVw: 2, lineHeight: 1.5, clmnRight: 30, opsz: null, fadeOut: "window", fadeWords: 7,
+    durationScale: 1.5, scoreSettings: [null, { fadeOut: "window" }], fonts: { cursive: { family: "Y", sizeVw: 4 } }, charFades: true },
+    "measurement from the notebook (null too, and the fonts table whole); the animation is the folder's; charFades is new");
+  assert.deepEqual(Object.keys(merged).slice(0, 4), ["fontSizeVw", "lineHeight", "clmnRight", "opsz"], "the folder's key order");
+  // a table with no fonts left: the config has none
+  const { fonts, ...noFonts } = nbConfig;
+  assert.equal("fonts" in mergeConfig(noFonts, disk, "measure"), false);
+  // add still leaves the measurement settings as the folder has them
+  assert.equal(mergeConfig(nbConfig, disk, "add").fontSizeVw, 2.5);
+  // no config in the folder: the notebook's
+  assert.deepEqual(mergeConfig(nbConfig, null, "measure"), nbConfig);
+});
+
+test("configChanges: what is missing in the folder, which measurement settings differ, which other keys", () => {
+  const nbConfig = { fontSizeVw: 2, lineHeight: 1.5, fadeOut: "score", charFades: true, fonts: { a: "A" } };
+  const disk = { fontSizeVw: 2.5, lineHeight: 1.5, fadeOut: "window", fadeWords: 7 };
+  assert.deepEqual(configChanges(nbConfig, disk), { missing: ["charFades", "fonts"], measure: ["fontSizeVw", "fonts"], other: ["fadeOut"] });
+  assert.deepEqual(configChanges(nbConfig, null), { missing: Object.keys(nbConfig), measure: [], other: [] });
+});
+
 // ---- remapping the folder's scores onto changed text ----
 // records for a list of words: ids as the notebook makes them (word-position)
 const words = (list, ofld = "ofld1", start = 0) => list.map((w, i) => {
@@ -256,7 +285,7 @@ test("ids in the notebook's own lists belong to the notebook's ofld, even if the
 });
 
 // --- timing the spoken spels of the folder's scores from a performance (performScore) ---
-const { performScore, performOfld } = new Function(`${cell}\nreturn { performScore, performOfld }`)();
+const { performScore, performOfld } = new Function("configSchema", `${cell}\nreturn { performScore, performOfld }`)(configSchema);
 const position = (ids) => new Map(ids.map((id, i) => [id, i]));
 const dur = (score) => score.map((i) => `${i.id}:${i.duration}`).join(" ");
 
@@ -348,7 +377,7 @@ test("planExport: canPerform needs a performance, scores in the folder and a spo
 });
 
 // --- replacing an ofld gives up the folder's scores when the notebook's differ (replaceLoss) ---
-const { replaceLoss } = new Function(`${cell}\nreturn { replaceLoss }`)();
+const { replaceLoss } = new Function("configSchema", `${cell}\nreturn { replaceLoss }`)(configSchema);
 
 test("replaceLoss: counts the folder's scores of the ofld that are not among the notebook's", () => {
   const disk = mixedFolder();

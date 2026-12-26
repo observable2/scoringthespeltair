@@ -81,7 +81,7 @@ const tokensOf = (body) => {
     let value = t.value ?? "";
     const text = typeof value === "string" ? value : "";
     const afterFolderName = list[i - 1]?.type.label === "=" && list[i - 2]?.value === "FOLDER_NAME";
-    if ((t.type.label === "string" || t.type.label === "template") && (afterFolderName || /nbks\/data|this (piece|poem)'s/.test(text))) value = "<piece>";
+    if ((t.type.label === "string" || t.type.label === "template") && (afterFolderName || /nbks\/data|^\.\/data\/|this (piece|poem)'s/.test(text))) value = "<piece>";
     out.push(`${t.type.label}:${value}`);
   });
   return out;

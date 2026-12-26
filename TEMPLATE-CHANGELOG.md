@@ -29,6 +29,60 @@ When it is generic:
    renumbers cell ids when it saves, and lists every shared cell whose
    code differs, and any notebook behind the template.
 
+## 1.12.0 (engine 0.20.0, unchanged)
+
+- **The settings the spels are measured in are an editable table, and
+  the export merges only those.** The notebook's own settings are the
+  type and the layout (the engine's `measure` scope: `fontFamily`,
+  `fontWeight`, `fontSizeVw`, `lineHeight`, `opsz`, `ligatures`,
+  `clmnRight`) and the `fonts` table. They are no longer in the code of
+  the `config` cell but in a table (the `measureSettings` cell, `view`):
+  each value is editable, applies when you leave the field or press
+  Enter, shows what `config.json` has and marks (●) what differs. The
+  table starts from the project's `config.json` (the engine's defaults
+  for what it lacks), so a reload does not lose an edit that was
+  exported. The animation (the `play` and `page` scopes: fades, gaps,
+  `scoreSettings`, `startField` ...) is edited in `config.json`
+  directly.
+  - Export, the config: the new default choice, "update its measurement
+    settings, add the keys it lacks", puts the notebook's measurement
+    settings and `fonts` table into `config.json` and leaves the rest of
+    it as it is (`mergeConfig` mode `"measure"`, `measureKeys`, from
+    `configSchema`). The old choices stay: only add the keys it lacks,
+    keep the folder's, replace it. The table of what differs
+    (`configChanges`) now says which measurement settings differ (old →
+    new) and which other keys do (the folder's are kept). A save warns when
+    the type or layout differ from what the folder's spels were measured
+    in (`measured.json`): choose "new text, keep the folder's scores" for
+    each ofld to measure it again (hand-edited positions are carried).
+  - `perScore` and `expandScoreSettings` are gone from the notebooks: a
+    notebook no longer builds `scoreSettings`. Give `scoreSettings` in
+    `config.json` an array by score number (`null` for a score without
+    settings of its own).
+  - `check-notebooks.mjs` treats `"./data/..."` strings as the piece's
+    own (the `config.json` the table starts from).
+  Moving a project over: **first make sure `config.json` has every
+  animation setting the notebook's `config` cell set in code (and its
+  `scoreSettings`)**: the notebook no longer sets them. noreaster, luzhai
+  and the template were already in step. Then replace the first cell's
+  `createConfig` cell by the engine cell, the `measureSettings` cell and
+  the short `config` cell (the template's), with the piece's
+  `FileAttachment("./data/<name>/config.json")` in the table cell and its
+  `spoken`. uchaf keeps its `play` settings in the `config` cell because
+  its Export has no merge (it makes the whole `config.json`).
+
+## 1.11.0 (engine 0.20.0, unchanged)
+
+- **The rules between the ofld of the spanned galley are annotated.**
+  `addSpansTo` gives each `<hr class="ofld-rule">` a `data-label`: the
+  ofld's key (its name in the markup, else `ofld` and its number, as its
+  spels get it), with the markup's offset after it if it has one
+  (`ofld2 (2, -2 vw)`). The CSS draws it (`.ofld-rule::after`) in small gray
+  type at the right, under the line. It takes no room, and, like the rule,
+  it is for the maker only: `getSpelArray` measures without it.
+  Moving a project over: nothing to do beyond the two cells (`addSpansTo`
+  and the `.ofld-rule` CSS); nothing changes in the spels or the export.
+
 ## 1.10.0 (engine 0.20.0, unchanged)
 
 - **Markup: an offset for an ofld or a clmn.** After its name, if any, a

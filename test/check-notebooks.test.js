@@ -39,7 +39,9 @@ test("check-notebooks: a changed machinery cell is reported, by the names it dec
 });
 
 test("check-notebooks: what belongs to a piece is not drift (config values, the export folder's name)", { skip: !haveAcorn }, () => {
-  let html = change(original, "clmnRight: 48,", "clmnRight: 50,");
+  // the piece's own: the config.json its settings table starts from, which spels are spoken, the export folder's name
+  let html = change(original, 'FileAttachment("./data/config.json").json().catch', 'FileAttachment("./data/my-poem/config.json").json().catch');
+  html = change(html, "const spoken = (spel) => true", "const spoken = (spel) => !/\\p{Script=Han}/u.test(spel.string)");
   html = change(html, 'const FOLDER_NAME = "data"', 'const FOLDER_NAME = "my-poem"');
   const { status, out } = check("piece.html", html);
   assert.equal(status, 0, out);

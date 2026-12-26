@@ -3,7 +3,7 @@
   <title>Scoring Template</title>
   <script id="1" type="text/markdown" output="frame">
     # Scoring Template
-    ### Version 1.10.0
+    ### Version 1.12.0
     ## Scoring the Spelt Air
     ### *This is the working document, Fall 2026*
     *Scoring the Spelt Air* is a gathering of tools and conventions that will
@@ -30,93 +30,136 @@
       try { return await import(`${engine}/${f}`); }
       catch (e) { throw new Error(`Could not load the engine file ${f} from ${engine} (offline, or tag missing?): ${e.message}`); }
     };
-    const { createConfig, expandScoreSettings, configSchema, measuredWith } = await load("config.js");
+    const { createConfig, configSchema, measuredWith } = await load("config.js");
     const { typeCss } = await load("typography.js");
     const { spelHtml, fontCss: engineFontCss, escapeText } = await load("spel-html.js");
 
-    // createConfig gives every setting the engine's default and
-    // applies only what you override here (it warns in the console
-    // about a key it does not know). The exported config (see Export)
-    // is what the player reads, so notebook and player cannot
-    // disagree. Paragraphs, columns and fields are not set here: they
-    // come from the <!--@ ... --> markup in the galley.
-    const config = createConfig({
-      // --- MEASURE: the type and layout the spels are
-      // measured in (the spel data depends on these).
-      // Defaults shown.
-      // fontFamily: "Source Serif 4", // from Google Fonts
-      // fontWeight: 300,
-      // fontSizeVw: 3,    // spel positions scale with it
-      // lineHeight: 1.8,
-      // opsz: 14,         // null: leave to the browser
-      // ligatures: "no-common-ligatures",
-      clmnRight: 48, // vw added to every spel in a clmn
-      // named "right" (the sample's left clmn is 42.4vw
-      // wide); a "left", unnamed or no clmn adds 0
+  </script>
+  <script id="40" type="module">
+    display(md`#### \`measureSettings\`<br>&nbsp;`)
+    // THE SETTINGS THE SPELS ARE MEASURED IN: the type and the layout
+    // (the `measure` settings of the engine's configSchema, and the
+    // table of fonts). They decide the size and the position of every
+    // spel, so they belong to this notebook: edit them here (a value
+    // is applied when you leave its field or press Enter) and the
+    // export writes them into the project's config.json and
+    // measured.json. The rest of config.json is the animation (fades,
+    // gaps, scoreSettings, startField ...): edit that file directly;
+    // the export leaves it alone. The table starts from what
+    // config.json says now (the engine's defaults for what it lacks).
+    const savedConfig = await FileAttachment("./data/config.json").json().catch(() => null)
+    const measureSettings = view((() => {
+      const keys = Object.entries(configSchema).filter(([, d]) => d.scope === "measure").map(([k]) => k)
+      const inFile = (k) => (savedConfig && k in savedConfig ? savedConfig[k] : undefined)
+      const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+      const shown = (v) => (v === undefined || v === null ? "" : String(v))
+      const small = "color:gray;font-size:0.85em"
+      const root = document.createElement("div")
+      const cellOf = (...nodes) => { const td = document.createElement("td"); td.append(...nodes); return td }
 
-      // --- PLAY: read by the engine while the piece plays
-      // (set here to try it; export to use it).
-      // Defaults shown.
-      // Showing:
-      // charFades: true,    // reveal character by character
-      // charIntervalMs: 80, // delay between characters
-      // durationScale: 1,   // multiplier on every duration
+      // one row for each measurement setting
+      const table = html`<table><thead><tr><th style="text-align:left">setting</th><th style="text-align:left">value</th><th style="text-align:left">in config.json</th><th></th><th style="text-align:left">what it does</th></tr></thead></table>`
+      const body = document.createElement("tbody")
+      table.append(body)
+      const inputs = new Map(), marks = new Map()
+      for (const k of keys) {
+        const def = configSchema[k].default
+        const input = document.createElement("input")
+        input.type = typeof def === "number" ? "number" : "text"
+        if (input.type === "number") input.step = "any"
+        input.style.width = input.type === "number" ? "6em" : "14em"
+        input.value = shown(inFile(k) !== undefined ? inFile(k) : def)
+        inputs.set(k, input)
+        const name = cellOf(k); name.style.fontFamily = "monospace"
+        const file = cellOf(inFile(k) === undefined ? "(not set)" : JSON.stringify(inFile(k))); file.style.cssText = small
+        const mark = cellOf(); marks.set(k, mark)
+        const note = cellOf(configSchema[k].doc); note.style.cssText = small
+        const tr = document.createElement("tr")
+        tr.append(name, cellOf(input), file, mark, note)
+        body.append(tr)
+      }
 
-      // Fading out. fadeOut is what fades the spels:
-      //   "window" each spel, fadeWords spels after it
-      //   "scored" the score's own items do it
-      //   "score"  a score's spels, after its last item
-      //   "ofld"   an ofld's spels, after the score that
-      //            ends it
-      //   "cycle"  everything, at the end of the cycle
-      // fadeOut: "window",
-      // fadeWords: 5,       // for "window"
-      // fadeStyle: "together", // or "sequence": in the
-      //   order shown, each after its item's duration
-      // fadeOrder: "shown", // or "reverse", "random"
-      // fadeStaggerMs: 300, // a fixed step, for "sequence"
-      // holdMs: 0,          // least time all is shown
-      //   before it fades (from the last spel)
-      // overlapMs: 0,       // next score starts this long
-      //   after the fade begins (cross-fade)
-      // revealStyle: "sequence", // "together": a whole
-      //   score's spels at once
+      // the fonts the markup can name: <!--@ font:name -->
+      const fontTable = html`<table><thead><tr><th style="text-align:left">font name (in the markup)</th><th style="text-align:left">family</th><th style="text-align:left">size, vw (empty: fontSizeVw)</th><th></th></tr></thead></table>`
+      const fontBody = document.createElement("tbody")
+      fontTable.append(fontBody)
+      const addFont = (name = "", family = "", size = "") => {
+        const tr = document.createElement("tr")
+        for (const [value, width, placeholder] of [[name, "10em", "name"], [family, "14em", "family"], [size, "6em", "size"]]) {
+          const input = document.createElement("input")
+          input.value = value; input.style.width = width; input.placeholder = placeholder
+          if (placeholder === "size") { input.type = "number"; input.step = "any" }
+          tr.append(cellOf(input))
+        }
+        const remove = html`<button type="button" title="remove this font">×</button>`
+        remove.onclick = () => { tr.remove(); root.dispatchEvent(new Event("change", { bubbles: true })) }
+        tr.append(cellOf(remove))
+        fontBody.append(tr)
+      }
+      for (const [name, v] of Object.entries(savedConfig?.fonts ?? {}))
+        addFont(name, typeof v === "string" ? v : v?.family ?? "", v && typeof v === "object" && v.sizeVw != null ? v.sizeVw : "")
+      const addButton = html`<button type="button">add a font</button>`
+      addButton.onclick = () => addFont()
+      const status = document.createElement("div")
+      status.style.cssText = small
 
-      // Gaps (ms):
-      // interScoreMs: 3000, // after a score ...
-      // interParaMs: none,  // ... after one ending a para
-      // interFieldMs: 3000, // ... after one ending an ofld
-      // interCycleMs: 3000, // at the start and at each cycle's end
-      // clearPauseMs: 1300, // dark time after a fade
-      // creditsPauseMs: 0,  // #byline shown at cycle end
+      // what the fields say now. An empty or invalid entry keeps the
+      // value it had (opsz: empty means null, leave it to the browser)
+      let current = null
+      const read = (k) => {
+        const input = inputs.get(k), text = input.value.trim()
+        if (typeof configSchema[k].default !== "number") return text === "" ? current?.[k] ?? configSchema[k].default : text
+        if (text === "") return k === "opsz" ? null : current?.[k] ?? configSchema[k].default
+        return Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : current?.[k] ?? configSchema[k].default
+      }
+      const readFonts = () => Object.fromEntries([...fontBody.children]
+        .map((tr) => [...tr.querySelectorAll("input")].map((i) => i.value.trim()))
+        .filter(([name, family]) => name && family)
+        .map(([name, family, size]) => [name, size !== "" && Number.isFinite(+size) ? { family, sizeVw: +size } : family]))
+      const readAll = () => ({ ...Object.fromEntries(keys.map((k) => [k, read(k)])), fonts: readFonts() })
+      // which settings differ from config.json (● in the table)
+      const compare = (v) => {
+        const differing = []
+        for (const k of keys) {
+          const same = sameJson(v[k], inFile(k) !== undefined ? inFile(k) : configSchema[k].default)
+          marks.get(k).textContent = same ? "" : "●"
+          if (!same) differing.push(k)
+        }
+        if (!sameJson(v.fonts, savedConfig?.fonts ?? {})) differing.push("fonts")
+        status.textContent = differing.length
+          ? `● differs from config.json: ${differing.join(", ")}. "Save to the data folder" (Export, below) writes the change, with measured.json.`
+          : savedConfig ? "The same as config.json." : "There is no config.json yet: Export writes one."
+      }
 
-      // startField: 0,     // the ofld a cycle starts at, skipping
-      //   the scores before it (debugging): 0, the first score;
-      //   n, the first score in the n-th ofld (from 0); or a
-      //   name ("ofld3")
-
-      // --- PAGE: applied by the page's CSS. Defaults shown.
-      // fadeMs: 1300,       // fade of a character (charFades)
-      //   or a whole spel, in and out; a score may set its own
-      // fadeInMs: 1300,     // when it appears, instead of fadeMs
-      // fadeOutMs: 1300,    // when it disappears, instead
-
-      // scoreSettings: set it through perScore, below
-    })
-    // Settings for only some scores (anything scoreSettings takes:
-    // interFieldMs, clearPauseMs, interCycleMs, holdMs, fadeOut,
-    // durationScale, effect, fadeOutMs ...). Name a score by its
-    // number from 0 (-1 counts from the end), "first", "last" or
-    // "all". The export turns this into the scoreSettings array,
-    // once the number of scores is known (expandScoreSettings).
-    // interFieldMs: time shown before the fade; clearPauseMs: dark
-    // time after it.
-    // For example:
-    // const perScore = {
-    //   first: { interFieldMs: 3500, clearPauseMs: 1500 },
-    //   last: { interFieldMs: 3500, interCycleMs: 8000 },
-    // }
-    const perScore = {}
+      current = readAll()
+      compare(current)
+      root.value = current
+      // a native input event is not ours: only a committed change goes on
+      root.addEventListener("input", (event) => { if (event.isTrusted) event.stopPropagation() }, true)
+      root.addEventListener("change", () => {
+        const next = readAll()
+        for (const k of keys) inputs.get(k).value = shown(next[k])
+        compare(next)
+        if (sameJson(next, current)) return
+        current = next
+        root.value = next
+        root.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      root.append(table, fontTable, addButton, status)
+      return root
+    })())
+  </script>
+  <script id="41" type="module">
+    // The settings table above is the notebook's own: the type and the
+    // layout the spels are measured in. createConfig gives every other
+    // setting the engine's default (and warns in the console about a
+    // key it does not know); the animation settings are in the
+    // project's config.json, which the export leaves alone. The
+    // exported config is what the player reads, so notebook and player
+    // cannot disagree. Paragraphs, columns and fields are not set here:
+    // they come from the <!--@ ... --> markup in the galley.
+    const { fonts, ...measured } = measureSettings
+    const config = createConfig(measured)
     // Which spels are SPOKEN in the recording that times the scores
     // (see the Performance cells below). A spel that is not spoken is
     // left out of the alignment and gets no onset, and a score timed
@@ -125,17 +168,6 @@
     // with Han characters that the recording does not speak, say:
     //   const spoken = (spel) => !/\p{Script=Han}/u.test(spel.string)
     const spoken = (spel) => true
-    // Fonts for marked spels. In the galley, <!--@ font:name --> ...
-    // <!--@ /font --> sets the font of every spel inside it, for
-    // measuring and in the exported spels. Each name is a family, or
-    // { family, sizeVw } for a font size too, in vw (without sizeVw
-    // the spels keep fontSizeVw above). The page that plays the piece
-    // must load the family: a Google Fonts <link> in custom.tmpl, say.
-    // For example:
-    // const fonts = {
-    //   cursive: { family: "Liu Jian Mao Cao", sizeVw: 3 },
-    // }
-    const fonts = {}
   </script>
   <script id="5875" type="module">
     display(md`#### \`paras\``)
@@ -507,6 +539,10 @@
       ruled.forEach((o) => {
         const hr = document.createElement("hr");
         hr.className = "ofld-rule";
+        // the annotation the CSS draws on the rule: the ofld's key (the
+        // `ofld` its spels get), and the markup's offset, if it has one
+        hr.dataset.label = (o.name ?? `ofld${parsed.ofld.indexOf(o) + 1}`)
+          + (o.dx || o.dy ? ` (${o.dx ?? 0}, ${o.dy ?? 0} vw)` : "");
         insertAtOffset(elem, o.start, hr);
       });
       parsed.spel.forEach((s, i) => {
@@ -617,7 +653,7 @@
     //   open:  kind or kind:name   e.g. para, clmn:left
     //   close: /kind               e.g. /para
     // kinds: spel, para, clmn, ofld, sctn, chpt, font
-    // (font:name takes the name of a font in `fonts`, config cell)
+    // (font:name takes the name of a font in `fonts`, settings table)
     // Several tokens may share a comment, so boundaries can coincide.
     // Within one comment all closes are applied before all opens, so
     // "/para para" ends one para and starts the next, whatever the
@@ -696,7 +732,7 @@
     // or null (except para: see below). Unnamed entities are called
     // kind1, kind2, ... in text order (para1, para2, ...), so named
     // and unnamed ones can be mixed. A font must be named, and be one
-    // of `fonts` (config cell).
+    // of `fonts` (settings table).
     const containment = (parsed) => {
       const kinds = ["para", "clmn", "ofld", "sctn", "chpt", "font"];
       const keyed = Object.fromEntries(kinds.map((k) => [k, parsed[k].map((e, i) => ({ ...e, key: e.name ?? `${k}${i + 1}` }))]));
@@ -1465,6 +1501,25 @@
         border-top: 1px solid gray;
         height: 0;
         margin-bottom: 0.4em;
+        position: relative;
+        overflow: visible;
+      }
+
+      /* The rule's annotation: the name of the ofld that follows it,
+         small and gray at the right, under the line. It takes no room
+         (display only, like the rule). */
+      .ofld-rule::after {
+        content: attr(data-label);
+        position: absolute;
+        right: 0;
+        top: 3px;
+        font: 11px/1 system-ui, sans-serif;
+        letter-spacing: 0.03em;
+        color: gray;
+        opacity: 0.8;
+        white-space: pre;
+        pointer-events: none;
+        user-select: none;
       }
 
       .spel {
@@ -1568,7 +1623,11 @@
     Every setting the engine knows, where it applies (`measure`: changes the
     measured positions; `play`: read by the engine; `page`: applied by the
     page's CSS), the engine's default, and the value this notebook uses (a ●
-    marks one you have changed). Override in the `config` cell at the top.
+    marks one you have changed). The `measure` settings are edited in the
+    settings table (`measureSettings`, at the top). The `play` and `page`
+    settings are the animation, edited in the project's `config.json`
+    directly: for them the table shows the engine's defaults, which is what
+    this notebook has.
   </script>
   <script id="6002" type="module">
     // every setting, its scope, the engine's default and the value
@@ -1628,15 +1687,19 @@
       into `onsets.json`;
     - an ofld that is in the folder but no longer in the galley is kept
       (or dropped, if you choose);
-    - the config is merged key by key (by default it only adds the keys
-      the folder lacks, and lists the ones that differ);
+    - the config: by default only its measurement settings (the settings
+      table above) and its `fonts` table are replaced by the notebook's, and
+      the keys the folder lacks are added. The rest of it, the animation, is
+      the folder's and is left as it is: edit `config.json` for that. (You can
+      choose instead to only add the missing keys, to keep the folder's
+      config, or to replace it);
     - a file the merge changes is copied into `_export-backup/<date and
       time>/` in the folder before it is written.
 
     A **score belongs to one ofld**: the one of its spels. The notebook makes
     one linear score per para and cuts a para that runs across an ofld
     boundary. The table of scores shows the numbers the merge leaves: they
-    are what `scoreSettings` and `perScore` count, so append new ofld
+    are what `scoreSettings` counts, so append new ofld
     after the old ones. Ids end in the spel's position in the text, so text
     added *before* an exported ofld shifts its ids: the table says so, and
     "keep the folder's scores" follows them.
@@ -2069,14 +2132,25 @@
       return rows.map((row, i) => ({ number: i, ...row }))
     }
 
-    // The config: "keep" the folder's, "add" the keys it lacks (one level
-    // down in `fonts`), or "replace" it by the notebook's. `report`:
-    // which keys are missing in the folder, which differ.
+    // The config. Its MEASUREMENT settings (the engine's `measure`
+    // scope, and the `fonts` table) are this notebook's: they are set in
+    // the settings table (`measureSettings`). Everything else in it is
+    // the animation, which is edited in config.json directly. So, by
+    // default ("measure"), the notebook's measurement settings replace
+    // the folder's and the rest of the folder's config is left as it is
+    // (keys it lacks are added). "add" only adds the keys the folder
+    // lacks, "keep" leaves the folder's config, "replace" takes the
+    // notebook's whole config. `report`: which keys the folder lacks,
+    // which measurement settings differ, which other keys differ.
+    const measureKeys = [...Object.entries(configSchema).filter(([, d]) => d.scope === "measure").map(([k]) => k), "fonts"]
     const configChanges = (nbConfig, diskConfig) => {
-      if (!diskConfig) return { missing: Object.keys(nbConfig), differ: [] }
-      const missing = Object.keys(nbConfig).filter((k) => !(k in diskConfig))
-      const differ = Object.keys(nbConfig).filter((k) => k in diskConfig && !sameData(nbConfig[k], diskConfig[k]))
-      return { missing, differ }
+      if (!diskConfig) return { missing: Object.keys(nbConfig), measure: [], other: [] }
+      const differs = (k) => !sameData(nbConfig[k], diskConfig[k])
+      return {
+        missing: Object.keys(nbConfig).filter((k) => !(k in diskConfig)),
+        measure: measureKeys.filter((k) => (k in nbConfig || k in diskConfig) && differs(k)),
+        other: Object.keys(nbConfig).filter((k) => k in diskConfig && !measureKeys.includes(k) && differs(k))
+      }
     }
     const mergeConfig = (nbConfig, diskConfig, mode) => {
       if (!diskConfig || mode === "replace") return nbConfig
@@ -2084,9 +2158,12 @@
       const merged = { ...diskConfig }
       for (const key of Object.keys(nbConfig)) {
         if (!(key in merged)) merged[key] = nbConfig[key]
+        else if (mode === "measure" && measureKeys.includes(key)) merged[key] = nbConfig[key]
         else if (key === "fonts" && merged.fonts && typeof merged.fonts === "object")
           merged.fonts = { ...nbConfig.fonts, ...merged.fonts }
       }
+      // the table has no fonts (all were removed): the config has none
+      if (mode === "measure" && !("fonts" in nbConfig)) delete merged.fonts
       return merged
     }
   </script>
@@ -2109,19 +2186,17 @@
     // ("remap"). Before anything is written, each file it replaces is
     // copied into _export-backup/<date and time>/ in the folder.
     //
-    // The config to export is `config` above, with scoreSettings built
-    // from `perScore` (config cell) if it names any scores:
-    // expandScoreSettings needs the number of scores, which is known
-    // only here (after the merge, for a save).
-    // The galley's font names (the `fonts` table, config cell) go with
-    // it: the player makes each spel's span from its record and this
-    // table (spelHtml).
-    const configFor = (count) => ({
+    // The config to export is `config` above. The galley's font names
+    // (the fonts table of the settings table) go with it: the player
+    // makes each spel's span from its record and this table
+    // (spelHtml). The animation settings are the folder's (see
+    // mergeConfig): the notebook has only the engine's defaults for
+    // them, which are added where the folder lacks a key.
+    const configFor = () => ({
       ...config,
-      ...(Object.keys(fonts).length ? { fonts } : {}),
-      ...(Object.keys(perScore).length ? { scoreSettings: expandScoreSettings(perScore, count) } : {})
+      ...(Object.keys(fonts).length ? { fonts } : {})
     })
-    const exportedConfig = configFor(exportedScores.length)
+    const exportedConfig = configFor()
     // spels-raw.json: a copy of spels.json as the notebook makes it,
     // for when spels.json is edited by hand (positions, text).
     // Compare them (`diff spels-raw.json spels.json`) to see the edits.
@@ -2249,7 +2324,7 @@
       const status = html`<div></div>`
       const ofldTable = html`<table></table>`
       const configNote = html`<span style="color:gray"></span>`
-      const configChoice = html`<select><option value="add">add the keys the folder lacks</option><option value="keep">keep the folder's</option><option value="replace">replace it</option></select>`
+      const configChoice = html`<select><option value="measure">update its measurement settings, add the keys it lacks</option><option value="add">only add the keys it lacks</option><option value="keep">keep the folder's</option><option value="replace">replace it</option></select>`
       const fileTable = html`<table></table>`
       const scoreTable_ = html`<div></div>`
       const remapNote = html`<div></div>`
@@ -2294,7 +2369,7 @@
         const count = merged["scores.json"].length
         const out = {}
         for (const name of names) {
-          if (name === "config.json") out[name] = toLines(mergeConfig(JSON.parse(JSON.stringify(configFor(count))), disk["config.json"], configChoice.value))
+          if (name === "config.json") out[name] = toLines(mergeConfig(JSON.parse(JSON.stringify(configFor())), disk["config.json"], configChoice.value))
           else if (name === "measured.json") out[name] = texts[name]
           else out[name] = merged[name] === undefined ? diskTexts[name] : toLines(merged[name])
         }
@@ -2365,7 +2440,7 @@
           return { name, state, box, note, row, text: out[name] }
         })
         fileTable.replaceChildren(...fileRows.map(({ row }) => row))
-        // the scores a save leaves: their numbers are what scoreSettings and perScore count
+        // the scores a save leaves: their numbers are what scoreSettings counts
         const rows = scoreTable(nbData, disk, take, drop, remap, perform)
         const list = html`<table></table>`
         list.append(...rows.map((r) => {
@@ -2373,7 +2448,7 @@
           tr.append(cell(String(r.number)), cell(r.ofld), cell(r.generator ? "a generator" : `${r.items} items`), cell(r.origin === "folder" ? "the folder's (kept)" : r.origin === "remapped" ? "the folder's, on the new spels" : r.origin === "performed" ? "the folder's, spoken spels timed from the performance" : "the notebook's"))
           return tr
         }))
-        scoreTable_.replaceChildren(html`<p style="margin-bottom:0">The scores after the merge, by number (scoreSettings and perScore count them from 0):</p>`, list)
+        scoreTable_.replaceChildren(html`<p style="margin-bottom:0">The scores after the merge, by number (scoreSettings counts them from 0):</p>`, list)
         writeButton.disabled = false
       }
 
@@ -2407,12 +2482,17 @@
           head.append(...["what to do", "ofld", "state", "in the galley", "in the folder", ""].map((t) => { const th = document.createElement("th"); th.textContent = t; th.style.textAlign = "left"; return th }))
           ofldTable.replaceChildren(head, ...plan.oflds.map((row) => row.tr))
           configChoice.onchange = refresh
-          const changes = configChanges(JSON.parse(JSON.stringify(configFor(exportedScores.length))), disk["config.json"])
-          configNote.textContent = disk["config.json"] ? ` Missing in the folder: ${changes.missing.join(", ") || "none"}. Different: ${changes.differ.join(", ") || "none"}.` : ""
+          const changes = configChanges(JSON.parse(JSON.stringify(configFor())), disk["config.json"])
+          const brief = (v) => v === undefined ? "none" : JSON.stringify(v)
+          const nbConfig = configFor()
+          configNote.textContent = disk["config.json"]
+            ? ` Missing in the folder: ${changes.missing.join(", ") || "none"}. Measurement settings that differ: ${changes.measure.map((k) => `${k} (${brief(disk["config.json"][k])} → ${brief(nbConfig[k])})`).join(", ") || "none"}. Other keys the folder sets differently from the engine's defaults (the animation, left as it is): ${changes.other.join(", ") || "none"}.` : ""
           refresh()
           const warnings = []
           if (folder.name !== FOLDER_NAME) warnings.push(`The folder is called "${folder.name}", not "${FOLDER_NAME}": is it this piece's nbks/data/?`)
           if (names.every((name) => diskTexts[name] === null)) warnings.push("None of these files is in this folder yet: is it the right folder?")
+          if (disk["measured.json"] && !sameData(disk["measured.json"], measuredWith(config)))
+            warnings.push("The type or layout settings differ from those the folder's spels were measured in (measured.json): an ofld you leave as it is keeps the old measurements. For each ofld choose \"new text, keep the folder's scores\" (or replace) to measure it again.")
           if (unreadable.length) warnings.push(`Not valid JSON in the folder (left alone): ${unreadable.join(", ")}.`)
           if (plan.spanning.length) warnings.push(`A score should stay within one ofld; the folder's score(s) ${plan.spanning.map((s) => `${s.i} (${s.oflds.join(" + ")})`).join(", ")} span several.`)
           if (!onsets && plan.oflds.some((r) => r.state !== "new" && r.state !== "orphan")) warnings.push("No performance has been aligned: an ofld that is replaced gets the LINEAR scores.")
@@ -2485,8 +2565,8 @@
     ### Configuration
     The `config` object is made by the engine's `createConfig(overrides)`:
     **the engine has a default for every setting (its `configSchema`), and
-    this notebook overrides only what it needs.** The table above lists every
-    setting, its scope and its default. A key `createConfig` does not know is
+    this notebook sets only the `measure` settings, in its settings table.**
+    The table above lists every setting, its scope and its default. A key `createConfig` does not know is
     warned about in the console (a typo would otherwise be ignored). Each
     setting has one of three scopes:
 
@@ -2497,8 +2577,9 @@
       type CSS from them; the player calls the same function.
     - `play`: read by the engine while it plays the piece (`durationScale`,
       the fading settings, `charFades`, the `...Ms` gaps and times,
-      `startField`, `scoreSettings`, ...). Set them here to keep
-      them with the piece; the export carries them to the player.
+      `startField`, `scoreSettings`, ...). They are the animation: edit them
+      in the project's `config.json` directly. The export leaves them as they
+      are (it adds a key the file lacks, with the engine's default).
     - `page`: applied by the page's CSS: the fade times `fadeMs`, `fadeInMs`
       and `fadeOutMs`. (`fieldFadeMs`, the fade of the whole field, is a
       `play` setting that the CSS also reads.)
@@ -2595,9 +2676,9 @@
       such as `"glow"`, which the page's CSS defines: see `.glow` above) and
       `shuffle` (play the items in a new random order each time). See
       `shi/nbks/data/maple-bridge/config.js` for ten scores in use. To set
-      only some scores, name them in `perScore` (next to the config): by score
-      number (`-1` counts from the end), `"first"`, `"last"` or `"all"`; the
-      export builds the `scoreSettings` array from it (`expandScoreSettings`).
+      only some scores, give `scoreSettings` in `config.json` an array by score
+      number (`null` for a score with no settings of its own); the numbers are
+      those of the table of scores in the Export.
     - **Cycle.** `interCycleMs` is the gap before the first score and at the
       end of each cycle, after the last score's own gap; `creditsPauseMs`
       shows the element `#byline` at the end of each cycle. `startField`
@@ -2657,7 +2738,7 @@
       opening quote or bracket before it (`「“`).
     - **Fonts:** `<!--@ font:name -->` ... `<!--@ /font -->` sets the font
       of every spel inside it. `name` is a key of the `fonts` table in the
-      `config` cell: a family, or `{ family, sizeVw }` to give the spels a
+      settings table: a family, or `{ family, sizeVw }` to give the spels a
       font size too (in vw; the rest keep `fontSizeVw`). The region,
       whitespace included, is shown in that font in the galley and
       measured in it, so indents come out as displayed. The exported
@@ -2714,8 +2795,10 @@
 
     `addSpansTo(galley)` returns `{elem, parsed, cont}`: a copy of the galley
     with `clmn:right` really offset, each clmn lifted to the top of its ofld
-    and a rule before each ofld. It is shown in the html cell below `spanned`.
-    `getSpelArray` measures that copy without the rules.
+    and a rule before each ofld, with the ofld's name (and its markup
+    offset, if it has one) in small gray type at the right. It is shown in the
+    html cell below `spanned`. `getSpelArray` measures that copy without the
+    rules.
     `mapParaSpels(spanned)` returns `layout`: `{text, spels, order, para,
     clmn, ofld, sctn, chpt}`, each group `{name: [ids]}`.
 
