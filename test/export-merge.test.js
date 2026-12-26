@@ -254,3 +254,117 @@ test("ids in the notebook's own lists belong to the notebook's ofld, even if the
   const plan = planExport(n, disk);
   assert.deepEqual(plan.nbScoreOwners, ["ofld1", "ofld2"]);
 });
+
+// --- timing the spoken spels of the folder's scores from a performance (performScore) ---
+const { performScore, performOfld } = new Function(`${cell}\nreturn { performScore, performOfld }`)();
+const position = (ids) => new Map(ids.map((id, i) => [id, i]));
+const dur = (score) => score.map((i) => `${i.id}:${i.duration}`).join(" ");
+
+test("performScore: spoken items get the time to the next spoken onset, less the items between; the rest stays", () => {
+  // e1 e2 [h1 h2] e3 : h1, h2 are not spoken (no onset)
+  const score = [item("e1", 0), item("e2", 0), item("h1", 700), item("h2", 300), item("e3", 5)];
+  const ons = { e1: 1, e2: 1.5, e3: 4 };
+  const r = performScore(score, ons, position(["e1", "e2", "h1", "h2", "e3"]));
+  assert.equal(r.applied, true);
+  // e1: 500 ms to e2; e2: 2500 ms to e3, less h1+h2 (1000) = 1500; e3 is the last spoken: kept
+  assert.equal(dur(r.score), "e1:500 e2:1500 h1:700 h2:300 e3:5");
+  assert.deepEqual(r.short, []);
+  assert.equal(dur(score), "e1:0 e2:0 h1:700 h2:300 e3:5", "the input is not changed");
+});
+
+test("performScore: a gap shorter than the items between comes out 0, and is reported", () => {
+  const score = [item("e1", 9), item("h1", 900), item("e2", 9)];
+  const r = performScore(score, { e1: 0, e2: 0.5 }, position(["e1", "h1", "e2"]));
+  assert.equal(dur(r.score), "e1:0 h1:900 e2:9");
+  assert.deepEqual(r.short, [{ id: "e1", missing: 400 }]);
+});
+
+test("performScore: with needOrder, a score that plays its spoken spels out of text order is left as it is", () => {
+  const score = [item("e2", 5), item("e1", 5), item("e3", 5)];
+  const ons = { e1: 1, e2: 2, e3: 3 };
+  const r = performScore(score, ons, position(["e1", "e2", "e3"]), { needOrder: true });
+  assert.equal(r.applied, false);
+  assert.match(r.reason, /out of text order/);
+  assert.equal(r.score, score);
+  assert.equal(performScore(score, ons, position(["e1", "e2", "e3"])).applied, true, "without needOrder it is timed (negative gaps become 0)");
+});
+
+test("performScore: items that are not spels, generators and scores with fewer than two spoken spels are left", () => {
+  assert.equal(performScore({ generator: "x" }, {}, new Map()).applied, false);
+  const score = [{ pause: 400 }, item("e1", 7), { pause: 300 }, item("e2", 7), item("h", 4)];
+  const r = performScore(score, { e1: 0, e2: 1 }, position(["e1", "e2", "h"]));
+  assert.equal(JSON.stringify(r.score), JSON.stringify([{ pause: 400 }, { id: "e1", duration: 700 }, { pause: 300 }, item("e2", 7), item("h", 4)]));
+  assert.equal(performScore([item("e1"), item("h")], { e1: 0 }, position(["e1", "h"])).applied, false);
+});
+
+// a folder with an ofld whose hand-made scores interleave unspoken spels (Han) among spoken ones
+const han = ["h-0", "h-1"], en = ["a-2", "b-3", "c-4"];
+const mixed = [...han, ...en].map((id) => spel(id, "ofld1", { string: id }));
+const mixedFolder = () => ({
+  ...empty(),
+  "spels.json": mixed, "spels-raw.json": mixed,
+  "paras.json": [[...han, ...en]],
+  "scores.json": [
+    [item("a-2", 0), item("h-0", 800), item("b-3", 0), item("h-1", 200), item("c-4", 9)],
+    [item("c-4", 5), item("a-2", 5), item("b-3", 5)]           // recombined: out of text order
+  ],
+  "scores-timeToRead.json": [[item("h-0"), item("h-1"), item("a-2"), item("b-3"), item("c-4")]]
+});
+const mixedNb = (onsets) => ({
+  spels: mixed, paras: [[...han, ...en]],
+  scores: [[item("h-0"), item("h-1"), item("a-2"), item("b-3"), item("c-4")]],
+  linear: [[item("h-0"), item("h-1"), item("a-2"), item("b-3"), item("c-4")]],
+  onsets, withRaw: true
+});
+const mixedOnsets = { "a-2": 10, "b-3": 12, "c-4": 13 }
+
+test("mergeExport 'perform': only the spoken items of the folder's scores change; spels, paras and other scores are kept", () => {
+  const disk = mixedFolder();
+  const m = mergeExport(mixedNb(mixedOnsets), disk, new Set(), new Set(), new Set(), new Set(["ofld1"]));
+  assert.deepEqual(m["spels.json"], disk["spels.json"]);
+  assert.deepEqual(m["paras.json"], disk["paras.json"]);
+  // a-2: 2000 ms to b-3, less h-0 (800) = 1200; b-3: 1000 ms to c-4, less h-1 (200) = 800; c-4 is last spoken
+  assert.equal(dur(m["scores.json"][0]), "a-2:1200 h-0:800 b-3:800 h-1:200 c-4:9");
+  assert.deepEqual(m["scores.json"][1], disk["scores.json"][1], "the recombined score is left");
+  assert.deepEqual(m["onsets.json"], mixedOnsets, "no onset for an unspoken spel");
+  assert.deepEqual(disk["scores.json"][0].map((i) => i.id), m["scores.json"][0].map((i) => i.id), "order kept");
+});
+
+test("mergeExport: without 'perform', the folder's scores are left, and no empty onsets.json is made", () => {
+  const disk = mixedFolder();
+  const withOnsets = mergeExport(mixedNb(mixedOnsets), disk, new Set());
+  assert.deepEqual(withOnsets["scores.json"], disk["scores.json"]);
+  assert.equal("onsets.json" in withOnsets, false);
+  const none = mergeExport(mixedNb(null), disk, new Set(), new Set(), new Set(), new Set(["ofld1"]));
+  assert.deepEqual(none["scores.json"], disk["scores.json"], "no performance: nothing to perform");
+});
+
+test("planExport: canPerform needs a performance, scores in the folder and a spoken spel in the ofld", () => {
+  assert.equal(planExport(mixedNb(mixedOnsets), mixedFolder()).oflds[0].canPerform, true);
+  assert.equal(planExport(mixedNb(null), mixedFolder()).oflds[0].canPerform, false);
+  assert.equal(planExport(mixedNb({ "zzz": 1 }), mixedFolder()).oflds[0].canPerform, false);
+  const [row] = planExport(nb(), empty()).oflds;
+  assert.equal(row.canPerform, false, "a new ofld is exported, not performed");
+});
+
+// --- replacing an ofld gives up the folder's scores when the notebook's differ (replaceLoss) ---
+const { replaceLoss } = new Function(`${cell}\nreturn { replaceLoss }`)();
+
+test("replaceLoss: counts the folder's scores of the ofld that are not among the notebook's", () => {
+  const disk = mixedFolder();
+  // the notebook's score is the linear one: both hand-made scores of ofld1 are lost
+  const withoutPerformance = mixedNb(null);
+  const plan = planExport(withoutPerformance, disk);
+  assert.deepEqual(replaceLoss(withoutPerformance, disk, plan, "ofld1"), { folder: 2, lost: 2 });
+  // the notebook's scores are the folder's: nothing is lost
+  const same = { ...mixedNb(null), scores: disk["scores.json"] };
+  assert.deepEqual(replaceLoss(same, disk, planExport(same, disk), "ofld1"), { folder: 2, lost: 0 });
+});
+
+test("replaceLoss: only the ofld asked about counts", () => {
+  const disk = folder();
+  const n = nb();
+  const plan = planExport(n, disk);
+  assert.equal(replaceLoss(n, disk, plan, "ofld2").folder, 0, "ofld2 is not in the folder");
+  assert.equal(replaceLoss(n, disk, plan, "ofld1").folder, 3);
+});

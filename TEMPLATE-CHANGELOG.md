@@ -29,6 +29,66 @@ When it is generic:
    renumbers cell ids when it saves, and lists every shared cell whose
    code differs, and any notebook behind the template.
 
+## 1.10.0 (engine 0.20.0, unchanged)
+
+- **Markup: an offset for an ofld or a clmn.** After its name, if any, a
+  comma and the offset across, in vw, and after a second comma the offset
+  down: `<!--@ ofld,2,-2 -->` adds 2 to the `leftvw` and -2 to the `topvw`
+  of every spel of the ofld; `<!--@ clmn:right,-2 -->` moves that clmn 2 vw
+  left within its ofld, on top of `config.clmnRight`. No spaces; a number
+  may be left empty (`ofld,,3`) or followed by `vw`. A spel's ofld and clmn
+  offsets add. Only an opening `ofld` or `clmn` takes one; anything else
+  throws.
+  - `parseMarkup` gives such an entity `dx` and `dy`; `containment` gives
+    each spel `shiftx` and `shifty` (the sums). These are not in the spel
+    records: the offsets are in `leftvw` and `topvw`.
+  - `addSpansTo` applies the offset across when it wraps a spel (as it did
+    for `clmnRight`) and the offset down after the clmns are lifted (as
+    `position:relative`), so the galley shown, and what `getSpelArray`
+    measures, are the offset ones. An ofld's origin stays where its text
+    lays out: the offset moves the spels, not 0.
+  - Export: an ofld whose spels are measured differently but have the same
+    text and ids (an offset added) is now offered **new text, keep the
+    folder's scores** ("remap"), so its spels can be updated without losing
+    its scores. Hand-edited spel positions are carried and win over the
+    offset.
+  - Export: choosing **replace by the notebook's** for an ofld whose scores in
+    the folder are not among the notebook's (timed by hand, or from a
+    performance) now says so in red as soon as it is chosen: how many it
+    gives up, and, when no performance is aligned in the page, that the
+    notebook's scores are then the linear ones (`replaceLoss`). The page
+    forgets an alignment when it is reloaded.
+  Moving a project over: nothing to do. A galley with no offsets measures
+  as before.
+
+## 1.9.0 (engine 0.20.0, unchanged)
+
+- **Performance: time the spoken spels of a score you made by hand.** Built
+  in luzhai, whose recording is English only and whose hand-made scores
+  interleave Han characters among the English.
+  - `spoken` (the `config` cell, a piece's own setting, default: every spel)
+    says which spels are in the recording. A spel that is not spoken is left
+    out of the alignment, gets no onset (the editor does not list it, and
+    `onsets.json` has no entry for it) and keeps its duration in every score.
+  - `performScore` (the merge cell, pure) times one score: the duration of
+    each spoken item becomes the time to the next spoken item's onset in
+    that score, less the durations of the items between them, never below 0.
+    Items that are not spoken, pauses and fades, the order of the score and
+    its last spoken item stay as they are. The notebook's own performed
+    scores use it too (a linear score has no items between, so the result is
+    what it was).
+  - Export: an ofld in the folder with scores gets a new choice, **keep the
+    folder's scores, time the spoken spels from the performance**. A score
+    that plays its spoken spels out of text order (a recombination) is left
+    as it is, and the table says so, and says where a duration came out
+    below 0. The ofld's onsets are written to `onsets.json`. `mergeExport`
+    and `scoreTable` take a sixth argument, the set of such oflds;
+    `planExport` rows have `canPerform`.
+  - `onsets.json` is no longer written empty when no ofld has onsets.
+  Moving a project over: set `spoken` if the recording does not speak
+  every spel. Nothing else changes for a project that does not use the
+  performance cells.
+
 ## 1.8.0 (engine 0.20.0)
 
 - **`startField` replaces `startPara`; `cycleScores` is gone.** A cycle is

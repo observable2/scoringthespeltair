@@ -3,7 +3,7 @@
   <title>Scoring Template</title>
   <script id="1" type="text/markdown" output="frame">
     # Scoring Template
-    ### Version 1.8.0
+    ### Version 1.10.0
     ## Scoring the Spelt Air
     ### *This is the working document, Fall 2026*
     *Scoring the Spelt Air* is a gathering of tools and conventions that will
@@ -117,6 +117,14 @@
     //   last: { interFieldMs: 3500, interCycleMs: 8000 },
     // }
     const perScore = {}
+    // Which spels are SPOKEN in the recording that times the scores
+    // (see the Performance cells below). A spel that is not spoken is
+    // left out of the alignment and gets no onset, and a score timed
+    // from a performance keeps its durations: only the durations of the
+    // spoken spels are set. By default every spel is spoken. For a work
+    // with Han characters that the recording does not speak, say:
+    //   const spoken = (spel) => !/\p{Script=Han}/u.test(spel.string)
+    const spoken = (spel) => true
     // Fonts for marked spels. In the galley, <!--@ font:name --> ...
     // <!--@ /font --> sets the font of every spel inside it, for
     // measuring and in the exported spels. Each name is a family, or
@@ -242,7 +250,9 @@
     //     is its distance from the top of its own clmn
     //   - left: the box's distance from the galley's left edge, plus
     //     the offset of the spel's clmn (config.clmnRight for a clmn
-    //     named "right", otherwise 0)
+    //     named "right", otherwise 0, and the offset across that the
+    //     markup gives its ofld and clmn: ofld,2,-2 clmn:right,-2; the
+    //     offset down is added to top)
     // The record holds the facts (leftvw, topvw, indentvw, string, font);
     // the player makes the span from them (spelHtml, in the engine):
     // an absolutely positioned span at exactly leftvw/topvw, with
@@ -341,7 +351,9 @@
       // ofld origins: the top of each ofld's top-most box (each clmn's
       // top-most box is already there)
       const origin = new Map();
-      spels.forEach((s, i) => origin.set(s.ofld, Math.min(origin.get(s.ofld) ?? Infinity, measured[i].top)));
+      // (without the markup's offsets down, which are in the measured
+      // tops: they move the spels, not the origin)
+      spels.forEach((s, i) => origin.set(s.ofld, Math.min(origin.get(s.ofld) ?? Infinity, measured[i].top - s.shifty * (vWidth / 100))));
       return spels.map((s, i) => {
         const m = measured[i];
         // slug-number; the number keeps ids unique. An id that would
@@ -498,7 +510,8 @@
         insertAtOffset(elem, o.start, hr);
       });
       parsed.spel.forEach((s, i) => {
-        const shift = clmnOffset(cont[i].clmn);
+        // config.clmnRight for clmn:right, and the markup's offsets across
+        const shift = r3(clmnOffset(cont[i].clmn) + cont[i].shiftx);
         wrapSpel(elem, s.start, s.end, i, shift ? `position:relative;left:${shift}vw` : "");
       });
       // a new clmn resets the top, as a new ofld does: measure the
@@ -560,6 +573,13 @@
           div.style.cssText = `position:absolute;left:0;margin-top:${-r3(pxToVw(lift))}vw`;
           wrapRange(elem, e.start, e.end, div);
         });
+      // The markup's offsets down (ofld,2,-2 clmn:right,-2), now that the
+      // clmns are lifted (lifting would undo them). The span stays in the
+      // flow: position:relative moves where it is drawn and measured.
+      elem.querySelectorAll("span.spelm").forEach((span) => {
+        const down = r3(cont[span.dataset.i].shifty);
+        if (down) { span.style.position = "relative"; span.style.top = `${down}vw`; }
+      });
       // A lifted clmn left the flow, so an ofld is only as tall as its
       // clmn that stayed, and the rule that ends it (with the next
       // ofld after it) would cut across a taller clmn. Push each rule,
@@ -604,6 +624,22 @@
     // order.
     const markupKinds = ["spel", "para", "clmn", "ofld", "sctn", "chpt", "font"];
 
+    // The offset of "ofld,2,-2" or "clmn:right,-2": across and down, in
+    // vw (one that is missing or empty is 0; "vw" may follow a number).
+    // Only an opening ofld or clmn takes one.
+    const parseOffset = (token, close, kind, text) => {
+      if (close || (kind !== "ofld" && kind !== "clmn")) throw new Error(`Only an opening ofld or clmn takes an offset: ${token}`);
+      const numbers = text.slice(1).split(",");
+      if (numbers.length > 2) throw new Error(`An offset is across and down only: ${token}`);
+      const [dx, dy] = [0, 1].map((i) => {
+        const word = (numbers[i] ?? "").replace(/vw$/, "");
+        const value = word === "" ? 0 : Number(word);
+        if (!Number.isFinite(value)) throw new Error(`Bad offset in ${token}: "${numbers[i]}" is not a number of vw`);
+        return value;
+      });
+      return { dx, dy };
+    };
+
     const parseMarkup = (root) => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT);
       const open = Object.fromEntries(markupKinds.map((k) => [k, []]));
@@ -615,17 +651,19 @@
         if (!n.data.startsWith("@")) continue; // ordinary comment
         const toks = n.data.slice(1).trim().split(/\s+/).filter(Boolean)
           .map((t) => {
-            const m = t.match(/^(\/)?(\w+)(?::(.+))?$/);
+            // kind, kind:name, and for an ofld or a clmn an offset in vw
+            // after commas, across then down: ofld,2,-2 clmn:right,-2
+            const m = t.match(/^(\/)?(\w+)(?::([^,]+))?((?:,[^,]*)*)$/);
             if (!m || !markupKinds.includes(m[2])) throw new Error(`Bad markup token: ${t}`);
-            return { close: !!m[1], kind: m[2], name: m[3] };
+            return { close: !!m[1], kind: m[2], name: m[3], ...(m[4] ? parseOffset(t, m[1], m[2], m[4]) : {}) };
           })
           .sort((a, b) => b.close - a.close); // closes first
         for (const t of toks) {
           if (t.close) {
             const o = open[t.kind].pop();
             if (!o) throw new Error(`Unmatched /${t.kind} at offset ${text.length}`);
-            ents[t.kind].push({ kind: t.kind, name: o.name, start: o.start, end: text.length, text: text.slice(o.start, text.length) });
-          } else open[t.kind].push({ name: t.name, start: text.length });
+            ents[t.kind].push({ kind: t.kind, name: o.name, start: o.start, end: text.length, text: text.slice(o.start, text.length), ...(o.dx === undefined ? {} : { dx: o.dx, dy: o.dy }) });
+          } else open[t.kind].push({ name: t.name, start: text.length, dx: t.dx, dy: t.dy });
         }
       }
       for (const k of markupKinds) if (open[k].length) throw new Error(`Unclosed ${k}`);
@@ -665,7 +703,12 @@
       const innermost = (k, s) => keyed[k].reduce((best, e) =>
         e.start <= s.start && s.end <= e.end && (!best || e.end - e.start <= best.end - best.start) ? e : best, null);
       return parsed.spel.map((s) => {
-        const c = Object.fromEntries(kinds.map((k) => [k, innermost(k, s)?.key ?? null]));
+        const inner = Object.fromEntries(kinds.map((k) => [k, innermost(k, s)]));
+        const c = Object.fromEntries(kinds.map((k) => [k, inner[k]?.key ?? null]));
+        // the offset (vw) that its ofld and its clmn give it (markup:
+        // ofld,2,-2 clmn:right,-2)
+        c.shiftx = (inner.ofld?.dx ?? 0) + (inner.clmn?.dx ?? 0);
+        c.shifty = (inner.ofld?.dy ?? 0) + (inner.clmn?.dy ?? 0);
         // a spel outside every para is in its ofld's implicit para (an
         // ofld with no para markup is one para, as a galley with no
         // ofld markup is one ofld, "galley"): a score is always of a
@@ -799,6 +842,14 @@
     red), and a duration longer than 1.5 s is flagged ⚑ (in red): check those
     first. When you are satisfied, the Export cell below uses the performed
     scores in `scores.json` in place of the linear ones.
+
+    Only the spels that are **spoken** in the recording are timed (the
+    `spoken` setting in the `config` cell; by default all are). A spel
+    that is not spoken, such as a Han character in a recording that is
+    only English, is left out of the alignment, has no onset, and keeps its
+    duration in a score. A score you have made by hand can be timed too:
+    see "keep the folder's scores, time the spoken spels" in the Export
+    cell below.
   </script>
   <script id="7002" type="module">
     // THE CONTROLS: a recording, a Whisper model, and a button to
@@ -925,6 +976,7 @@
     // with no letters in it (a dash) gives none.
     const scriptWords = []
     for (const spel of spels.values()) {
+      if (!spoken(spel)) continue // not in the recording (see `spoken`, config cell)
       for (const word of spel.string.split(/\s+/)) {
         const normal = normalizeWord(word)
         if (normal) scriptWords.push({ spelId: spel.id, word: normal })
@@ -1102,6 +1154,8 @@
 
       let snappedCount = 0
       const rows = Array.from(spels.values(), (spel) => {
+        // a spel that is not spoken has no onset (and is not guessed)
+        if (!spoken(spel)) return { id: spel.id, para: spel.para, string: spel.string, heard: "", onset: null, how: "unspoken" }
         const j = firstHeard.get(spel.id)
         let onset = j === undefined ? null : heardWords[j].start
         let how = j === undefined ? "guessed" : "matched"
@@ -1118,28 +1172,29 @@
       })
 
       // Fill in the spels that were not matched.
-      const known = rows.flatMap((row, i) => (row.onset === null ? [] : [i]))
+      const list = rows.filter((row) => row.how !== "unspoken") // the spoken spels
+      const known = list.flatMap((row, i) => (row.onset === null ? [] : [i]))
       if (!known.length) throw new Error("None of the words heard match the text. Is this the right recording?")
       const first = known[0]
       const last = known[known.length - 1]
       // before the first match: at the first match
-      for (let i = 0; i < first; i++) rows[i].onset = rows[first].onset
+      for (let i = 0; i < first; i++) list[i].onset = list[first].onset
       // between two matches: spread evenly between them
       for (let k = 0; k < known.length - 1; k++) {
         const a = known[k]
         const b = known[k + 1]
         for (let i = a + 1; i < b; i++) {
-          rows[i].onset = rows[a].onset + ((rows[b].onset - rows[a].onset) * (i - a)) / (b - a)
+          list[i].onset = list[a].onset + ((list[b].onset - list[a].onset) * (i - a)) / (b - a)
         }
       }
       // after the last match: a fixed step apart
-      for (let i = last + 1; i < rows.length; i++) rows[i].onset = rows[last].onset + GUESS_SPEL_S * (i - last)
+      for (let i = last + 1; i < list.length; i++) list[i].onset = list[last].onset + GUESS_SPEL_S * (i - last)
 
       // hundredths of a second are plenty, and are what the editor
       // below shows
-      rows.forEach((row) => { row.onset = Math.round(row.onset * 100) / 100 })
+      list.forEach((row) => { row.onset = Math.round(row.onset * 100) / 100 })
 
-      display(html`<p>${known.length} of ${rows.length} spels were matched to words heard; the other ${rows.length - known.length} are guessed. ${snappedCount} onsets were moved later, to where the sound resumes after a silence (<i>snapped</i>).</p>`)
+      display(html`<p>${known.length} of ${list.length} spoken spels were matched to words heard; the other ${list.length - known.length} are guessed.${list.length < rows.length ? html` The other ${rows.length - list.length} spels are not spoken in the recording and get no onset.` : ""} ${snappedCount} onsets were moved later, to where the sound resumes after a silence (<i>snapped</i>).</p>`)
       return rows
     })()
   </script>
@@ -1192,7 +1247,7 @@
       root.value = onsets.slice()
 
       // the positions (in text order) of the spels of a paragraph
-      const spelsOfPara = (name) => rows.flatMap((row, i) => (row.para === name ? [i] : []))
+      const spelsOfPara = (name) => rows.flatMap((row, i) => (row.para === name && row.how !== "unspoken" ? [i] : []))
 
       // PLAYING: from `start` seconds, stopping (if wanted) at `stop`
       // seconds
@@ -1204,8 +1259,10 @@
       }
       playParaButton.onclick = () => {
         const indices = spelsOfPara(paraSelect.value)
+        if (!indices.length) return
         // the first spel of the paragraph after
-        const next = indices[indices.length - 1] + 1
+        let next = indices[indices.length - 1] + 1
+        while (next < onsets.length && onsets[next] === null) next++
         playFrom(onsets[indices[0]] - LEAD_IN_S, next < onsets.length ? onsets[next] : Infinity)
       }
 
@@ -1237,7 +1294,11 @@
 
       // The duration of the spel at i: the time to the next onset, if
       // that spel is in the same para (else null)
-      const durationOfSpel = (i) => (i + 1 < rows.length && rows[i + 1].para === rows[i].para ? onsets[i + 1] - onsets[i] : null)
+      const durationOfSpel = (i) => {
+        let j = i + 1
+        while (j < rows.length && rows[j].para === rows[i].para && rows[j].how === "unspoken") j++ // not spoken: no onset
+        return j < rows.length && rows[j].para === rows[i].para ? onsets[j] - onsets[i] : null
+      }
       // show the durations of the rows on screen, flagging the long
       // ones
       const showDurations = () => {
@@ -1317,6 +1378,12 @@
     // that use it rerun whenever you change a number.
     const onsets = editor ? view(editor) : null
   </script>
+  <script id="7015" type="module">
+    // The onsets by spel id, only for the spoken spels (those with an
+    // onset): a spel that is not spoken is not in it. (Its own cell:
+    // inside the cell that has `view`, `onsets` is not yet the array.)
+    const onsetsById = onsets ? Object.fromEntries(Array.from(spels.keys(), (id, i) => [id, onsets[i]]).filter(([, seconds]) => seconds !== null)) : null
+  </script>
   <script id="7012" type="module">
     // The editor element itself, made once per alignment. (Its own
     // cell, so that `onsets` above, which shows it, can rerun without
@@ -1334,21 +1401,17 @@
     display(md`#### \`performedScores\`<br>&nbsp;`)
     // THE PERFORMED SCORES, in the same shape as the linear `scores`:
     // one array of { id, duration } per para, `duration` in
-    // milliseconds. The duration of a spel is the time to the next
-    // spel's onset. The last spel of a para has no next spel in its
-    // para, so it keeps its linear duration (the time to read it: see
-    // `scores` above); what follows the end of a para or a field is the
-    // engine's to time.
-    const performedScores = onsets
-      ? scores.map((score) =>
-          score.map(({ id, duration }, k) => {
-            if (k === score.length - 1) return { id, duration }
-            const here = onsets[spels.get(id).index]
-            const next = onsets[spels.get(score[k + 1].id).index]
-            // never negative, if two onsets are out of order
-            return { id, duration: Math.max(0, Math.round((next - here) * 1000)) }
-          })
-        )
+    // milliseconds. The duration of a spoken spel is the time to the
+    // next spoken spel's onset (performScore, in the merge cell, less
+    // the durations of any items between them: there are none here, in
+    // the linear scores, but there are in a score made by hand); it is
+    // never negative, if two onsets are out of order. A spel that is not
+    // spoken keeps its linear duration. The last spoken spel of a para
+    // has no next one in its para, so it keeps its linear duration (the
+    // time to read it: see `scores` above); what follows the end of a
+    // para or a field is the engine's to time.
+    const performedScores = onsetsById
+      ? scores.map((score) => performScore(score, onsetsById, positionsOf({ spels: Array.from(spels.entries()) })).score)
       : null
 
     // The scores the export uses: performed if there is a performance,
@@ -1545,7 +1608,24 @@
       would never show: add them to the scores by hand). If the text is
       the same and only the ids shifted, the hand edits of the spels
       (their positions) are carried too; if the text changed they are not
-      (they stay in the backup);
+      (they stay in the backup). The choice is also offered when only the
+      spels' measurements differ (an offset added to the markup, say): the
+      spels are the notebook's, with the folder's hand edits of them carried
+      (a hand-edited `leftvw` or `topvw` wins over the offset), and the
+      scores are kept;
+    - an ofld that is in the folder, when a performance has been aligned
+      above, can be set to **keep the folder's scores, time the spoken spels
+      from the performance**. Each of its scores is kept as it is (its
+      order, the items of spels that are not spoken, the pauses, the hand-set
+      durations of those) and only the duration of each *spoken* spel
+      changes: it becomes the time to the next spoken spel's onset in that
+      score, less the durations of the items between the two (they stay),
+      and not below 0 (the table says where it comes out so, because the
+      items between take longer than the performance did). The last spoken
+      spel of a score keeps its duration. A score that plays its spoken
+      spels out of text order (a recombination of the text) cannot be timed
+      from one reading of it, and is left as it is. The ofld's onsets go
+      into `onsets.json`;
     - an ofld that is in the folder but no longer in the galley is kept
       (or dropped, if you choose);
     - the config is merged key by key (by default it only adds the keys
@@ -1723,6 +1803,64 @@
       return { score: out, dropped, merged }
     }
 
+    // A score timed from a performance. `onsets`: { id: seconds }, only
+    // for the spels that are spoken in the recording; `position`: a Map
+    // from spel id to its place in the text. These stay exactly as they
+    // are: the items of spels that are not spoken (no onset), the items
+    // that are not spels, the order of the score, and its last spoken
+    // item (nothing follows it in the performance). The duration of every
+    // other spoken item becomes the time to the onset of the next spoken
+    // item of the score, less the durations of the items between them
+    // (which stay), and not below 0. With `needOrder`, a score whose
+    // spoken items are not in text order is left as it is: one reading of
+    // the text cannot time it. Returns { score, applied, reason, short };
+    // `short`: the items whose duration came out below 0 (the items
+    // between them take longer than the performance did): [{ id, missing
+    // (ms) }].
+    const performScore = (score, onsets, position, { needOrder = false } = {}) => {
+      const left = (reason) => ({ score, applied: false, reason, short: [] })
+      if (!Array.isArray(score)) return left("a generator")
+      const spoken = []
+      score.forEach((item, k) => { if (isSpelItem(item) && onsets[item.id] != null) spoken.push(k) })
+      if (spoken.length < 2) return left("fewer than two spoken spels")
+      if (needOrder && spoken.some((k, n) => n > 0 && position.get(score[k].id) < position.get(score[spoken[n - 1]].id)))
+        return left("it plays its spoken spels out of text order")
+      const out = score.map((item) => (item && typeof item === "object" ? { ...item } : item))
+      const short = []
+      spoken.slice(0, -1).forEach((k, n) => {
+        const next = spoken[n + 1]
+        const gap = Math.round((onsets[score[next].id] - onsets[score[k].id]) * 1000)
+        let between = 0
+        for (let m = k + 1; m < next; m++) {
+          const key = score[m] && typeof score[m] === "object" ? timeKey(score[m]) : null
+          if (key) between += score[m][key]
+        }
+        out[k][timeKey(out[k]) ?? "duration"] = Math.max(0, gap - between)
+        if (gap - between < 0) short.push({ id: score[k].id, missing: between - gap })
+      })
+      return { score: out, applied: true, reason: null, short }
+    }
+    // the place of each spel in the notebook's text
+    const positionsOf = (nb) => new Map(nb.spels.map(([id], i) => [id, i]))
+    // The folder's scores of an ofld, each timed (or left, and why) by
+    // performScore: [{ score, applied, reason, short }, ...]
+    const performOfld = (nb, disk, plan, ofld) => {
+      const position = positionsOf(nb)
+      return (disk["scores.json"] ?? []).filter((score, i) => plan.diskScoreOwners[i] === ofld)
+        .map((score) => performScore(score, nb.onsets ?? {}, position, { needOrder: true }))
+    }
+
+    // What replacing an ofld by the notebook's takes from the folder: of
+    // the folder's scores of the ofld, how many are not among the
+    // notebook's (they were timed from a performance, or by hand, and
+    // the notebook has other ones, the linear ones if no performance is
+    // aligned). { folder, lost }
+    const replaceLoss = (nb, disk, plan, ofld) => {
+      const here = (list, owners) => list.filter((score, i) => owners[i] === ofld)
+      const folder = here(disk["scores.json"] ?? [], plan.diskScoreOwners)
+      const mine = new Set(here(nb.scores, plan.nbScoreOwners).map(canonical))
+      return { folder: folder.length, lost: folder.filter((score) => !mine.has(canonical(score))).length }
+    }
     // What an ofld becomes when its text has changed and the folder's
     // scores are to be kept: the notebook's spels (with the folder's hand
     // edits to them if the text is the same, spel for spel), the
@@ -1833,7 +1971,8 @@
         // changed) can keep them: "remap"
         const idsKept = align && align.identical && [...align.map].every(([a, b]) => a === b)
         const remap = align && { matched: align.map.size, of: diskIds.length, reworded: align.reworded.size, dropped: align.dropped.length, fresh: align.fresh.length, identical: align.identical }
-        return { ofld, state, onDisk, inGalley, align, remap, canRemap: !!align && scoresOnDisk > 0 && !idsKept,
+        return { ofld, state, onDisk, inGalley, align, remap, idsKept, canRemap: !!align && scoresOnDisk > 0 && (!idsKept || changed > 0),
+          canPerform: inGalley && scoresOnDisk > 0 && !!nb.onsets && nbIds.some((id) => nb.onsets[id] != null),
           disk: { spels: diskIds.length, scores: scoresOnDisk, paras: diskParaOwners.filter((o) => o === ofld).length },
           notebook: { spels: nbIds.length, scores: scoresInNotebook, paras: nb.paras.filter((p) => ofldOf(nbSpels.get(p[0])) === ofld).length },
           edited, changed, notes }
@@ -1854,7 +1993,7 @@
     // the files the notebook makes; a file the notebook does not make is
     // not in the result). `take`: Set of ofld names taken from the
     // notebook; `drop`: Set of ofld names (only in the folder) to leave out.
-    const mergeExport = (nb, disk, take, drop = new Set(), remap = new Set()) => {
+    const mergeExport = (nb, disk, take, drop = new Set(), remap = new Set(), perform = new Set()) => {
       const plan = planExport(nb, disk)
       const nbSpels = new Map(nb.spels)
       const diskEntries = disk["spels.json"] ?? []
@@ -1868,6 +2007,9 @@
       const remapped = new Map([...remap].filter((ofld) => !take.has(ofld)).map((ofld) => [ofld, remapOfld(nb, disk, plan, ofld)]).filter(([, r]) => r))
       const fresh = new Set([...take, ...remapped.keys()])
       const common = { galleyOrder, diskOrder, take: fresh, drop }
+      // the oflds whose folder's scores are timed from the performance
+      // (performScore): their onsets are the notebook's
+      const performing = new Set([...perform].filter((ofld) => nb.onsets && !fresh.has(ofld)))
       // records: [[id, spel], ...]
       const ofRecords = (entries) => (ofld) => entries.filter(([, s]) => ofldOf(s) === ofld)
       // lists whose items are owned by `owners`
@@ -1885,7 +2027,9 @@
       out["paras.json"] = mergeBlocks({ ...common, fromDisk: ofItems(disk["paras.json"] ?? [], plan.diskParaOwners), fromNotebook: ofItems(nb.paras, ownedNb(nb.paras)) })
       out["scores.json"] = mergeBlocks({
         ...common, take, // (a remapped ofld's scores come from `fromDisk`, as remapped)
-        fromDisk: (ofld) => remapped.has(ofld) ? remapped.get(ofld).scores : ofItems(disk["scores.json"] ?? [], plan.diskScoreOwners)(ofld),
+        fromDisk: (ofld) => remapped.has(ofld) ? remapped.get(ofld).scores
+          : performing.has(ofld) ? performOfld(nb, disk, plan, ofld).map((r) => r.score)
+          : ofItems(disk["scores.json"] ?? [], plan.diskScoreOwners)(ofld),
         fromNotebook: ofItems(nb.scores, plan.nbScoreOwners)
       })
       const diskLinear = disk["scores-timeToRead.json"] ?? []
@@ -1893,11 +2037,13 @@
       if (nb.onsets || disk["onsets.json"]) {
         const toEntries = (o) => Object.entries(o ?? {})
         const ofOnsets = (entries, ofldOfKey) => (ofld) => entries.filter(([id]) => ofldOfKey(id) === ofld)
-        out["onsets.json"] = Object.fromEntries(mergeBlocks({
-          ...common,
+        const onsetEntries = mergeBlocks({
+          ...common, take: new Set([...common.take, ...performing]),
           fromDisk: ofOnsets(toEntries(disk["onsets.json"]), ofldOfId),
           fromNotebook: (ofld) => remapped.has(ofld) && !nb.onsets ? remapped.get(ofld).onsets : ofOnsets(toEntries(nb.onsets), nbOfldOfId)(ofld)
-        }))
+        })
+        // (no onsets.json to write when there are none, and the folder has none)
+        if (onsetEntries.length || disk["onsets.json"]) out["onsets.json"] = Object.fromEntries(onsetEntries)
       }
       return out
     }
@@ -1905,7 +2051,7 @@
     // The scores a merge leaves, in order, for the table that shows them:
     // [{ number, ofld, items, origin, generator }], origin "folder",
     // "notebook" or "remapped" (the folder's, on the new spels).
-    const scoreTable = (nb, disk, take, drop = new Set(), remap = new Set()) => {
+    const scoreTable = (nb, disk, take, drop = new Set(), remap = new Set(), perform = new Set()) => {
       const plan = planExport(nb, disk)
       const galleyOrder = inOrder(nb.spels.map(([, s]) => ofldOf(s)))
       const diskOrder = plan.oflds.filter((r) => r.onDisk).map((r) => r.ofld)
@@ -1917,7 +2063,7 @@
         const [list, owners] = remapped ? [remapped.scores, remapped.scores.map(() => ofld)]
           : fromNotebook ? [nb.scores, plan.nbScoreOwners] : [diskScores, plan.diskScoreOwners]
         list.forEach((score, i) => {
-          if (owners[i] === ofld) rows.push({ ofld, items: Array.isArray(score) ? score.length : 0, origin: remapped ? (remapped.fromFolder ? "remapped" : "notebook") : fromNotebook ? "notebook" : "folder", generator: !Array.isArray(score) })
+          if (owners[i] === ofld) rows.push({ ofld, items: Array.isArray(score) ? score.length : 0, origin: remapped ? (remapped.fromFolder ? "remapped" : "notebook") : fromNotebook ? "notebook" : perform.has(ofld) && nb.onsets ? "performed" : "folder", generator: !Array.isArray(score) })
         })
       })
       return rows.map((row, i) => ({ number: i, ...row }))
@@ -1987,7 +2133,7 @@
       paras: paraList,
       scores: exportedScores,
       linear: scores,
-      onsets: onsets ? Object.fromEntries(Array.from(spels.keys(), (id, i) => [id, onsets[i]])) : null,
+      onsets: onsetsById,
       withRaw: WITH_RAW
     }
     // The notebook's own, complete files (what a save would write into an
@@ -2132,27 +2278,28 @@
           bits.push("left as it is (or replace it by the notebook's)")
           if (row.canRemap) {
             const r = row.remap
-            bits.push(r.identical ? `"remap": the text is the same, the ids have shifted: the folder's ${row.disk.scores} score(s) follow them`
+            bits.push(r.identical ? (row.idsKept ? `"remap": the text and the ids are the same, but the spels are measured differently (an offset in the markup, say): the notebook's spels, the folder's ${row.disk.scores} score(s) kept` : `"remap": the text is the same, the ids have shifted: the folder's ${row.disk.scores} score(s) follow them`)
               : `"remap": the folder's ${row.disk.scores} score(s) on the new text: ${r.matched} of ${r.of} old spels found${r.reworded ? `, ${r.reworded} reworded` : ""}${r.dropped ? `, ${r.dropped} gone` : ""}${r.fresh ? `, ${r.fresh} new` : ""}`)
           }
         }
+        if (row.canPerform) bits.push("a performance is aligned: its onsets can time the spoken spels of the folder's scores (their order and the other items stay)")
         return [...bits, ...row.notes].join("; ")
       }
 
       // the merged text of every file, for what is chosen for each ofld
       const merge = () => {
         const chosen = (value) => new Set(ofldBoxes.filter(({ box }) => box.value === value).map(({ ofld }) => ofld))
-        const [take, drop, remap] = [chosen("take"), chosen("drop"), chosen("remap")]
-        const merged = mergeExport(nbData, disk, take, drop, remap)
+        const [take, drop, remap, perform] = [chosen("take"), chosen("drop"), chosen("remap"), chosen("perform")]
+        const merged = mergeExport(nbData, disk, take, drop, remap, perform)
         const count = merged["scores.json"].length
         const out = {}
         for (const name of names) {
           if (name === "config.json") out[name] = toLines(mergeConfig(JSON.parse(JSON.stringify(configFor(count))), disk["config.json"], configChoice.value))
           else if (name === "measured.json") out[name] = texts[name]
-          else out[name] = toLines(merged[name])
+          else out[name] = merged[name] === undefined ? diskTexts[name] : toLines(merged[name])
         }
         // a file the notebook does not make this time (onsets.json) that the folder has: left alone
-        return { take, drop, remap, out, count }
+        return { take, drop, remap, perform, out, count }
       }
 
       // what a remap does to an ofld, in words
@@ -2170,12 +2317,36 @@
         return bits.join("; ")
       }).filter(Boolean)
 
+      // a replace that gives up the folder's scores, said in red as soon
+      // as it is chosen (before anything is written)
+      const replaceWarnings = (take) => [...take].map((ofld) => {
+        const row = plan.oflds.find((r) => r.ofld === ofld)
+        if (!row || !row.onDisk) return null
+        const { folder, lost } = replaceLoss(nbData, disk, plan, ofld)
+        if (!lost) return null
+        return `${ofld}: "replace by the notebook's" gives up ${lost} of the folder's ${folder} score(s) for the notebook's, which differ (timed by hand or from a performance)` +
+          (nbData.onsets ? "." : ", and NO performance is aligned in this page, so the notebook's scores are the LINEAR ones.") +
+          ` Choose ${row.canRemap ? '"new text, keep the folder\'s scores" or ' : ""}"leave the folder's"${nbData.onsets ? "" : ', or run "Listen and align" first'}.`
+      }).filter(Boolean)
+
+      // what timing the performance does to an ofld's scores, in words
+      const performReport = (perform) => [...perform].map((ofld) => {
+        if (!nbData.onsets) return null
+        const results = performOfld(nbData, disk, plan, ofld)
+        const bits = [`${ofld}: ${results.filter((r) => r.applied).length} of ${results.length} score(s) have their spoken spels timed from the performance, the rest of them as they were`]
+        results.forEach((r, k) => {
+          if (!r.applied) bits.push(`score ${k + 1} is left as it is (${r.reason})`)
+          else if (r.short.length) bits.push(`score ${k + 1}: ${r.short.length} spoken spel(s) come out with duration 0, because the items between them and the next spoken spel take longer than the performance did (${r.short.slice(0, 6).map((s) => `${s.id} by ${s.missing} ms`).join(", ")}${r.short.length > 6 ? ", ..." : ""})`)
+        })
+        return bits.join("; ")
+      }).filter(Boolean)
+
       const refresh = () => {
-        const { take, drop, remap, out, count } = merge()
-        remapNote.replaceChildren(...remapReport(remap).map((text) => { const p = document.createElement("p"); p.style.cssText = "margin:0.2em 0;color:gray"; p.textContent = text; return p }))
+        const { take, drop, remap, perform, out, count } = merge()
+        remapNote.replaceChildren(...[...replaceWarnings(take).map((text) => [text, "crimson"]), ...[...remapReport(remap), ...performReport(perform)].map((text) => [text, "gray"])].map(([text, color]) => { const p = document.createElement("p"); p.style.cssText = `margin:0.2em 0;color:${color}`; p.textContent = text; return p }))
         // (an identical file is unticked whatever you meant: only what you chose is kept)
         for (const r of fileRows) if (r.state !== "identical") wanted.set(r.name, r.box.checked)
-        fileRows = names.map((name) => {
+        fileRows = names.filter((name) => out[name] != null).map((name) => {
           const old = diskTexts[name] ?? null
           // identical in content is identical (a hand-formatted file is not rewritten for its layout)
           const state = old === null ? "new" : old === out[name] || (disk[name] != null && sameData(disk[name], JSON.parse(out[name]))) ? "identical" : "differs"
@@ -2195,11 +2366,11 @@
         })
         fileTable.replaceChildren(...fileRows.map(({ row }) => row))
         // the scores a save leaves: their numbers are what scoreSettings and perScore count
-        const rows = scoreTable(nbData, disk, take, drop, remap)
+        const rows = scoreTable(nbData, disk, take, drop, remap, perform)
         const list = html`<table></table>`
         list.append(...rows.map((r) => {
           const tr = document.createElement("tr")
-          tr.append(cell(String(r.number)), cell(r.ofld), cell(r.generator ? "a generator" : `${r.items} items`), cell(r.origin === "folder" ? "the folder's (kept)" : r.origin === "remapped" ? "the folder's, on the new spels" : "the notebook's"))
+          tr.append(cell(String(r.number)), cell(r.ofld), cell(r.generator ? "a generator" : `${r.items} items`), cell(r.origin === "folder" ? "the folder's (kept)" : r.origin === "remapped" ? "the folder's, on the new spels" : r.origin === "performed" ? "the folder's, spoken spels timed from the performance" : "the notebook's"))
           return tr
         }))
         scoreTable_.replaceChildren(html`<p style="margin-bottom:0">The scores after the merge, by number (scoreSettings and perScore count them from 0):</p>`, list)
@@ -2221,7 +2392,7 @@
             const box = document.createElement("select")
             const choices = row.state === "new" ? [["take", "export it"], ["keep", "leave it out"]]
               : row.state === "orphan" ? [["keep", "keep it"], ["drop", "drop it"]]
-              : [["keep", "leave the folder's"], ["take", "replace by the notebook's"], ...(row.canRemap ? [["remap", "new text, keep the folder's scores"]] : [])]
+              : [["keep", "leave the folder's"], ["take", "replace by the notebook's"], ...(row.canRemap ? [["remap", "new text, keep the folder's scores"]] : []), ...(row.canPerform ? [["perform", "keep the folder's scores, time the spoken spels from the performance"]] : [])]
             box.replaceChildren(...choices.map(([value, text]) => Object.assign(document.createElement("option"), { value, textContent: text })))
             box.value = row.state === "new" ? "take" : "keep"
             box.onchange = refresh
@@ -2459,6 +2630,19 @@
 
     - **Kinds:** `spel`, `para`, `clmn`, `ofld`, `sctn`, `chpt`, `font`; an
       optional name follows a colon (`clmn:right`, `chpt:one`).
+    - **Offsets:** an `ofld` or a `clmn` can be moved. After its name (if
+      it has one) put a comma and the offset across, in `vw`, and, after
+      a second comma, the offset down: `<!--@ ofld,2,-2 -->` adds 2 to the
+      `leftvw` and -2 to the `topvw` of every spel in the ofld (to the
+      right and up: down is positive); `<!--@ clmn:right,-2 -->` moves the
+      spels of that clmn 2 `vw` to the left, within its ofld (and on top of
+      `config.clmnRight`). No spaces; either number may be left empty
+      (`ofld,,3`), and `vw` may follow a number (`ofld,2vw`). The
+      offsets of a spel's ofld and of its clmn add. The galley as displayed
+      below shows them, and so do the exported spels. They move the spels, not
+      the ofld's origin: 0 is still the top of its top-most spel box as
+      the text lays out. They are the markup's way of nudging a whole ofld
+      or clmn, in place of editing every position in `spels.json`.
     - **Nesting:** each kind has its own stack, so `clmn` and `ofld` may
       overlap `para`s freely; same-kind entities nest. `/kind` closes the
       latest open one.
@@ -2481,7 +2665,8 @@
       table, from which the player gives each spel its family and size.
       The page that plays the piece must load the family: a Google Fonts
       `<link>` in its `custom.tmpl`, say.
-    - **Errors:** unknown kinds, unmatched closes and unclosed entities throw.
+    - **Errors:** unknown kinds, unmatched closes, unclosed entities and a
+      bad offset (not a number, or on a kind other than `ofld` and `clmn`) throw.
     - **Names:** an unnamed entity is `kind1`, `kind2`, ... in text order
       (`para1`, ...).
     - **Layout:** a spel belongs to its innermost para, clmn, ofld, sctn, chpt
@@ -2496,7 +2681,8 @@
 
     `parseMarkup(root)` returns `{text, spel, para, clmn, ofld, sctn, chpt, font}`:
     `text` is the galley's text without markers, each entity is `{kind, name,
-    start, end, text}` with offsets into `text`. The cell below parses a small
+    start, end, text}` with offsets into `text` (an `ofld` or `clmn` given an
+    offset also has `dx` and `dy`). The cell below parses a small
     sample.
   </script>
   <script id="5880" type="module">
